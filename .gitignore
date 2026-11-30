@@ -1,0 +1,9 @@
+# 비밀 정보
+.env
+.env*
+# 사업 데이터 (Cloud Storage에만 보관)
+data/garments_radar_trades.csv
+*.xlsx
+# Next.js
+node_modules/
+.next/
