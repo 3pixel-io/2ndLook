@@ -19,3 +19,8 @@ out/
 # 기타
 .DS_Store
 *.log
+
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+coverage/
