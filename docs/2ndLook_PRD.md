@@ -171,12 +171,16 @@
     }
   ],
   "unverified_areas": ["겨드랑이"],
+  "fadeTag": "Faded",
+  "notes": ["케어택 없음"],
   "photo_suggestions": ["겨드랑이 안쪽 클로즈업"]
 }
 ```
 
 - `area`: 목·카라 / 소매 끝 / 밑단 / 겨드랑이 / 지퍼·단추 / 원단 전체
-- `kind`: 얼룩 / 구멍 / 찢어짐 / 해짐 / 늘어짐 / 보풀 / 색 바램 / 기타
+- `kind`: 얼룩 / 구멍 / 핀홀·담배빵 / 찢어짐 / 해짐 / 늘어짐 / 보풀 / 색 바램 / 기타
+- `fadeTag`: Light Faded / Faded / Hard Faded / null. 옷 전체 페이딩 정도
+- `notes`: 하자가 아닌 정보 (예: "케어택 없음"). 등급에 반영하지 않는다
 - `severity`: Gentle / Moderate / Fair
 
 ### 6.3 도구 명세
@@ -194,30 +198,47 @@
 
 ## 7. 규칙
 
-### 7.1 등급 기준표 (초안, 12-01 확정)
+### 7.1 등급 기준표 (12-01 확정)
 
 | 하자 강도 | 예시 |
 |---|---|
 | Gentle (가벼움) | 가까이 봐야 보이는 보풀, 미세한 색 바램, 작은 실밥 풀림 |
-| Moderate (중간) | 눈에 띄는 작은 얼룩, 목·밑단 늘어짐, 소매 끝 해짐, 부분 색 바램 |
-| Fair (중대한 하자 존재) | 구멍, 찢어짐, 큰 얼룩, 고장 난 지퍼처럼 수선이 필요한 하자 |
+| Moderate (중간) | 눈에 띄는 작은 얼룩, 목·밑단 늘어짐, 소매 끝 해짐, 얼룩덜룩한 부분 색 바램, 3mm 이하 핀홀·담배빵 |
+| Fair (중대한 하자 존재) | 3mm보다 큰 구멍, 찢어짐, 큰 얼룩, 고장 난 지퍼처럼 수선이 필요한 하자 |
+
+**하자로 세지 않는 것 (리포트에 정보로만 표시)**
+- 옷 전체에 걸친 페이딩·워싱 → 등급이 아니라 **페이딩 태그**로 표시 (아래 표)
+- 한 부위만 주변과 확 다르게 얼룩덜룩 바랜 경우는 Moderate 하자로 셈
+- 브랜드택·케어택 잘림 또는 없음
+
+**페이딩 태그 (12-01 확정, 등급과 별도 표시)**
+
+| 태그 | 뜻 | 등급 영향 |
+|---|---|---|
+| Light Faded | 살짝 바램 | 없음 |
+| Faded | 고르게 잘 익음 | 없음 |
+| Hard Faded | 옷 전체가 강하게 바램, 전반적 사용감 많음 | **최고 B (S·A 불가)**. Fair 하자(심한 찢어짐·큰 오염 등)나 Moderate 4개 이상이 있으면 C |
+
+리포트 표기 예: `등급 B · Hard Faded`
 
 | 등급 | 조건 |
 |---|---|
 | S | 하자 0개, 사용감 거의 없음 |
 | A | Gentle 1~2개만. Moderate·Fair 없음 |
-| B | Moderate 1~2개, 또는 Gentle 3개 이상. Fair 없음 |
-| C | Fair 1개 이상, 또는 Moderate 3개 이상 |
+| B | Moderate 1~3개, 또는 Gentle 3개 이상. Fair 없음 |
+| C | Fair 1개 이상, 또는 Moderate 4개 이상 |
 
 ```ts
-function gradeRule(defects: Defect[], unverified: string[]) {
+function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null) {
   const g = defects.filter(d => d.severity === "Gentle").length;
   const m = defects.filter(d => d.severity === "Moderate").length;
   const f = defects.filter(d => d.severity === "Fair").length;
   let grade: Grade =
-    f >= 1 || m >= 3 ? "C" :
+    f >= 1 || m >= 4 ? "C" :
     m >= 1 || g >= 3 ? "B" :
     g >= 1 ? "A" : "S";
+  // 하드 페이딩은 최고 B
+  if (fade === "Hard Faded" && (grade === "S" || grade === "A")) grade = "B";
   // 미확인 부위가 있으면 한 단계 아래까지 범위로
   const range = unverified.length ? [grade, lower(grade)] : [grade];
   return { grade, range };
@@ -229,7 +250,7 @@ function gradeRule(defects: Defect[], unverified: string[]) {
 | 규칙 | 식 |
 |---|---|
 | 적정 시세 | 같은 종류 판매완료가에서 중앙값의 0.5배 미만·2배 초과를 빼고 중앙값 |
-| 등급 배수 | S 1.15 / A 1.00 / B 0.85 / C 0.65 → 12-01에 리바이스 501 16건으로 재산정 |
+| 등급 배수 (12-01 잠정) | 데님·워크: S 1.10 / A 1.00 / B 0.90 / C 0.90 (501·B11 실거래상 등급별 차이가 작음, 가격은 범위로 표시)<br>그 외(스웻·후드·티 등): S 1.15 / A 1.00 / B 0.85 / C 0.55 (러셀 후드집업 C/B 0.62) |
 | 판매 추천가 | 적정 시세 × 등급 배수 |
 | 해외 도착가 | 물품가 × 환율 + 국제배송비 + 관부가세 |
 | 관부가세 | 의류·신발 관세 13%, 가방 8%, 부가세 10%. 자가사용 면세 $150 (미국 $200). 사업 목적 매입은 과세 |

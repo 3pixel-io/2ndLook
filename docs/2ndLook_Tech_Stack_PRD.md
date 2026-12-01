@@ -202,11 +202,13 @@ const schema = {
     defects: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
       photo: { type: Type.INTEGER },
       area: { type: Type.STRING, enum: ["목·카라","소매 끝","밑단","겨드랑이","지퍼·단추","원단 전체"] },
-      kind: { type: Type.STRING, enum: ["얼룩","구멍","찢어짐","해짐","늘어짐","보풀","색 바램","기타"] },
+      kind: { type: Type.STRING, enum: ["얼룩","구멍","핀홀·담배빵","찢어짐","해짐","늘어짐","보풀","색 바램","기타"] },
       severity: { type: Type.STRING, enum: ["Gentle","Moderate","Fair"] },
       note: { type: Type.STRING } },
       required: ["photo","area","kind","severity"] } },
     unverified: { type: Type.ARRAY, items: { type: Type.STRING } },
+    fadeTag: { type: Type.STRING, enum: ["none","Light Faded","Faded","Hard Faded"] },
+    notes: { type: Type.ARRAY, items: { type: Type.STRING } },   // 하자 아닌 정보: 택 없음 등
     photoSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
   },
   required: ["item","defects","unverified"],
@@ -236,7 +238,7 @@ export async function inspectPhotos(images: { data: string; mime: string }[]) {
 ### 5.3 코드 도구
 | 함수 | 핵심 로직 | 테스트 |
 |---|---|---|
-| `gradeRule(defects, unverified)` | Fair ≥1 또는 Moderate ≥3 → C / Moderate ≥1 또는 Gentle ≥3 → B / Gentle ≥1 → A / 없음 → S. 미확인 있으면 한 단계 아래까지 범위 | 경계값 12케이스 |
+| `gradeRule(defects, unverified, fadeTag)` | Fair ≥1 또는 Moderate ≥4 → C / Moderate ≥1 또는 Gentle ≥3 → B / Gentle ≥1 → A / 없음 → S. Hard Faded면 최고 B. 미확인 있으면 한 단계 아래까지 범위 | 경계값 + 페이딩 케이스, 정답표 45벌로 회귀 테스트 |
 | `priceLookup(item)` | 브랜드·카테고리·품목으로 필터 → 중앙값의 0.5배 미만·2배 초과 제거 → 중앙값, 건수. 없으면 브랜드만으로 넓혀 재시도 | 표본 0/1/5/20건 |
 | `priceCalc(median, grade, category, overseas?)` | 추천가 = 중앙값 × 배수 / 최대 매입가 = 추천가 × (1 − 마진) − 3,800 / 도착가 = 물품가 × 환율 + 배송비 + 관부가세 / 신뢰도 규칙 | 등급별·카테고리별·해외 여부 |
 
