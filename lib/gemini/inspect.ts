@@ -80,6 +80,7 @@ export async function inspectPhotos(
         lastErr = e;
         console.warn(`[inspect] ${model} #${attempt + 1} 실패 ${Date.now() - ts}ms: ${String((e as any)?.message ?? e).slice(0, 150)}`);
         if (String((e as any)?.message).startsWith("TIMEOUT")) break;                // 너무 느림: 다음 모델로
+        if (/\b404\b|NOT_FOUND/.test(String((e as any)?.message))) break;          // 이 프로젝트에서 못 쓰는 모델: 다음 모델로
         if (isRetryable(e)) { await sleep([2000, 5000, 0][attempt]); continue; }   // 붐빔: 기다렸다 재시도
         if (e instanceof SyntaxError || (e as any)?.name === "ZodError") continue; // 형식 오류: 같은 모델로 재시도
         throw e;                                                                   // 키 오류 등: 바로 중단
