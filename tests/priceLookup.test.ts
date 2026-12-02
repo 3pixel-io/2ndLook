@@ -68,6 +68,16 @@ describe("priceLookup", () => {
     expect(r.level).toBe("brand");
     expect(r.median).toBe(89000);
   });
+  it("모델 코드가 없으면 품목 단어(후드집업)로 찾음", () => {
+    const rs: Trade[] = [
+      t("러셀 90s 후드집업 네이비 L", 114000, { brand: "Russell", category: "스트리트·스포츠" }),
+      t("러셀 90s 후드집업 블랙 XL", 164000, { brand: "Russell", category: "스트리트·스포츠" }),
+      t("러셀 맨투맨 그레이", 40000, { brand: "Russell", category: "스트리트·스포츠" }),
+    ];
+    const r = priceLookup(rs, { brand: "Russell Athletic", line: "후드집업" });
+    expect(r.level).toBe("line");
+    expect(r.count).toBe(2);
+  });
   it("모르는 브랜드 → none, 중앙값 null", () => {
     const r = priceLookup(trades, { brand: "Nike" });
     expect(r.level).toBe("none");

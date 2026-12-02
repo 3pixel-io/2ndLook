@@ -1,0 +1,35 @@
+// POST /api/inspect  (multipart/form-data: photos[] 1~10장)
+import { runInspection } from "@/lib/inspectFlow";
+import { MAX_PHOTOS } from "@/lib/gemini/inspect";
+
+export const maxDuration = 120;
+
+const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+
+export async function POST(req: Request) {
+  try {
+    const form = await req.formData();
+    const files = form.getAll("photos").filter((f): f is File => f instanceof File);
+    if (files.length === 0) return Response.json({ error: "사진을 올려 주세요" }, { status: 400 });
+    if (files.length > MAX_PHOTOS) return Response.json({ error: `최대 ${MAX_PHOTOS}장까지 올릴 수 있어요` }, { status: 400 });
+    const total = files.reduce((s, f) => s + f.size, 0);
+    if (total > MAX_TOTAL_BYTES) return Response.json({ error: "사진 용량이 너무 커요 (최대 8MB)" }, { status: 400 });
+    if (files.some((f) => !f.type.startsWith("image/"))) return Response.json({ error: "이미지 파일만 올릴 수 있어요" }, { status: 400 });
+
+    // 사진은 메모리에서만 쓰고 저장하지 않는다
+    const photos = await Promise.all(files.map(async (f) => ({
+      data: Buffer.from(await f.arrayBuffer()).toString("base64"),
+      mimeType: f.type || "image/jpeg",
+    })));
+
+    const web = form.get("web") !== "off";
+    const result = await runInspection(photos, { web });
+    if (!result.ok) return Response.json({ error: "옷·신발·가방의 상태 검수만 도와드려요" }, { status: 422 });
+    return Response.json(result);
+  } catch (e) {
+    const msg = String(e);
+    const status = /429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|모든 모델/.test(msg) ? 503 : 500;
+    console.error("[inspect]", msg.slice(0, 300));
+    return Response.json({ error: status === 503 ? "지금 사용자가 많아요. 잠시 후 다시 시도해 주세요" : "검수 중 오류가 났어요" }, { status });
+  }
+}

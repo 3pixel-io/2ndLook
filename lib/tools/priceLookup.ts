@@ -39,9 +39,11 @@ export function priceLookup(trades: Trade[], q: LookupQuery): LookupResult {
     return b.length > 0 && (b === brand || b.includes(brand) || brand.includes(b));
   });
 
+  // 1순위: 모델 코드(501, B11) / 2순위: 품목 단어(후드집업 등)가 상품명에 있으면
   const codes = modelCodes(q.line);
-  const byLine = codes.length
-    ? byBrand.filter((t) => codes.some((c) => t.name.toLowerCase().includes(c)))
+  const words = codes.length ? codes : (q.line ?? "").toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+  const byLine = words.length
+    ? byBrand.filter((t) => words.some((c) => t.name.toLowerCase().includes(c)))
     : [];
 
   let level: LookupResult["level"] = "none";
@@ -51,9 +53,9 @@ export function priceLookup(trades: Trade[], q: LookupQuery): LookupResult {
 
   // 같은 색상이 충분하면 색상으로 좁힘
   let colorMatched = false;
-  const words = colorWords(q.color);
-  if (words.length && pool.length) {
-    const byColor = pool.filter((t) => words.some((w) => t.name.toLowerCase().includes(w)));
+  const cw = colorWords(q.color);
+  if (cw.length && pool.length) {
+    const byColor = pool.filter((t) => cw.some((w) => t.name.toLowerCase().includes(w)));
     if (byColor.length >= LOOKUP.MIN_COLOR_MATCH) { pool = byColor; colorMatched = true; }
   }
 

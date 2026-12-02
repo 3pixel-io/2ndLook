@@ -1,69 +1,80 @@
-import Image from "next/image";
+"use client";
+// 최소 화면 (작동 확인용). 12-03에 Stitch 디자인으로 교체.
+import { useState } from "react";
+
+async function shrink(file: File, max = 1600): Promise<Blob> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.85));
+}
 
 export default function Home() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState("");
+  const [view, setView] = useState<"sell" | "buy">("sell");
+
+  async function submit() {
+    setBusy(true); setErr(""); setData(null);
+    try {
+      const fd = new FormData();
+      for (const f of files.slice(0, 10)) fd.append("photos", await shrink(f), f.name);
+      const res = await fetch("/api/inspect", { method: "POST", body: fd });
+      const json = await res.json();
+      if (!res.ok) setErr(json.error ?? "오류"); else setData(json);
+    } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+  }
+
+  const won = (n?: number | null) => (n == null ? "-" : `${n.toLocaleString("ko-KR")}원`);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main style={{ maxWidth: 720, margin: "0 auto", padding: 16, fontFamily: "system-ui" }}>
+      <h1 style={{ fontSize: 24, fontWeight: 700 }}>2ndLook · 검수 테스트</h1>
+      <p>사진 6장 권장, 최대 10장</p>
+      <input type="file" accept="image/*" multiple onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+      <p>{files.length}장 선택</p>
+      <button disabled={!files.length || busy} onClick={submit} style={{ padding: "12px 20px", background: "#2B4CC9", color: "#fff", borderRadius: 12, border: 0 }}>
+        {busy ? "검수 중… (20초 안팎)" : "검수 시작하기"}
+      </button>
+      {err && <p style={{ color: "#B42318" }}>{err}</p>}
+
+      {data && (
+        <section style={{ marginTop: 24, display: "grid", gap: 12 }}>
+          <div style={{ fontSize: 40, fontWeight: 800 }}>
+            {data.grade.range.join("~")} {data.fadeTag && <span style={{ fontSize: 16, padding: "2px 8px", background: "#EEF0F3", color: "#111827", borderRadius: 8 }}>{data.fadeTag}</span>}
+          </div>
+          <div>{data.grade.reason} · 신뢰도 {data.price.confidence}</div>
+          <div>{data.item.brand} {data.item.line} · {data.item.color} · {data.item.era} {data.item.size}</div>
+
+          <div>
+            <button onClick={() => setView("sell")} disabled={view === "sell"}>팔 때</button>{" "}
+            <button onClick={() => setView("buy")} disabled={view === "buy"}>살 때</button>
+          </div>
+          {view === "sell" ? (
+            <div><b style={{ fontSize: 28 }}>{won(data.price.sell?.value)}</b> (범위 {won(data.price.sell?.low)} ~ {won(data.price.sell?.high)})<br /><small>{data.price.sell?.formula}</small></div>
+          ) : (
+            <div><b style={{ fontSize: 28 }}>최대 {won(data.price.buy?.max)}</b><br /><small>{data.price.buy?.formula}</small><br />협상 포인트: {data.texts.negotiation.join(", ") || "없음"}</div>
+          )}
+
+          <h3>하자 {data.defects.length}</h3>
+          <ul>{data.defects.map((d: any, i: number) => <li key={i}>사진 {d.photo} · {d.area} · {d.kind} · <b>{d.severity}</b> — {d.note}</li>)}</ul>
+          {data.unverified.length > 0 && <p>미확인: {data.unverified.join(", ")}</p>}
+
+          <h3>하자 고지 문구</h3>
+          <pre style={{ whiteSpace: "pre-wrap", background: "#F3F4F6", color: "#111827", padding: 12, borderRadius: 8 }}>{data.texts.disclosure}</pre>
+
+          <h3>근거</h3>
+          <p>실거래 {data.sources.real.count}건 ({data.sources.real.level}{data.sources.real.colorMatched ? ", 같은 색상" : ""}) · 웹 {data.sources.web?.items?.length ?? 0}건</p>
+          <ul>{data.sources.real.samples.map((s: any, i: number) => <li key={i}>{s.date} {s.name} {won(s.price)}</li>)}</ul>
+          {data.warnings.map((w: string, i: number) => <p key={i} style={{ color: "#8A5A00" }}>⚠ {w}</p>)}
+          <small>모델 {data.meta.model} · 검수 {(data.meta.inspectMs / 1000).toFixed(1)}초 · 웹 {(data.meta.webMs / 1000).toFixed(1)}초 · 전체 {(data.meta.totalMs / 1000).toFixed(1)}초</small>
+          <details><summary>원본 JSON</summary><pre style={{ fontSize: 12 }}>{JSON.stringify(data, null, 2)}</pre></details>
+        </section>
+      )}
+    </main>
   );
 }
