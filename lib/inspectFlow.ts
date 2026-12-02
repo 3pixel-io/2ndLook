@@ -16,16 +16,24 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean 
   if (r.item.type === "not_garment") return { ok: false as const, reason: "not_garment" };
 
   const fade = r.fadeTag === "none" ? null : (r.fadeTag as FadeTag);
+  // 하자와 무관한 '미확인'(실측·택·소재 등)은 등급 범위를 넓히지 않게 걸러서 안내로만 돌린다
+  const NOT_CONDITION = /사이즈|실측|치수|택|라벨|태그|소재|혼용|연도|년식|생산/;
+  const infoOnly = r.unverified.filter((u) => NOT_CONDITION.test(u));
+  r.unverified = r.unverified.filter((u) => !NOT_CONDITION.test(u));
+  if (infoOnly.length) r.photoSuggestions = [...(r.photoSuggestions ?? []), ...infoOnly.map((u) => `${u} 사진을 추가하면 판매글이 더 정확해져요`)];
   const grade = gradeRule(r.defects, r.unverified, fade);
 
   const real = priceLookup(trades, { brand: r.item.brand, line: r.item.line, color: r.item.color });
 
-  // 같은 모델 실거래가 충분하면 웹 검색을 건너뛴다 (시간 절약). 브랜드 평균뿐이면 웹으로 보완
-  const t1 = Date.now();
+  // 웹 시세가 필요한 경우
+  // - 실거래 중앙값이 있으면: 가격은 실거래로 바로 내고, 웹은 화면에서 /api/web-price로 따로 불러와 덧붙인다 (기다리지 않음)
+  // - 실거래가 아예 없으면: 웹이 유일한 근거라 여기서 기다린다
   const needWeb = opts.web !== false && (real.count < CONFIDENCE.HIGH_MIN_REAL || real.level === "brand" || !!real.lotMissed);
-  const web = needWeb ? await webPrice({ brand: r.item.brand, line: r.item.line, color: r.item.color }) : null;
+  const deferWeb = needWeb && real.median != null;
+  const t1 = Date.now();
+  const web = needWeb && !deferWeb ? await webPrice({ brand: r.item.brand, line: r.item.line, color: r.item.color }) : null;
   const webMs = Date.now() - t1;
-  console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${needWeb ? `${webMs}ms, ${web?.items?.length ?? 0}건` : "건너뜀"} · 실거래 ${real.count}건(${real.level})`);
+  console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${!needWeb ? "건너뜀" : deferWeb ? "나중에(화면에서)" : `${webMs}ms, ${web?.items?.length ?? 0}건`} · 실거래 ${real.count}건(${real.level})`);
 
   const useReal = real.median != null;
   const price = priceCalc({
@@ -56,6 +64,7 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean 
       web: web ? { median: web.median, items: web.items } : null,
     },
     texts: { disclosure: disclosureText(grade.value, r.defects, fade, r.unverified), negotiation: negotiationPoints(r.defects) },
+    webPending: deferWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, realMedian: real.median } : null,
     meta: { model: insp.model, inspectMs: insp.ms, webMs, totalMs: Date.now() - t0, tokens: insp.tokens },
     warnings,
   };

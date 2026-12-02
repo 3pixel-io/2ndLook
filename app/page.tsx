@@ -17,6 +17,22 @@ export default function Home() {
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState("");
   const [view, setView] = useState<"sell" | "buy">("sell");
+  const [webLoading, setWebLoading] = useState(false);
+
+  // 검수 결과를 먼저 보여 주고, 웹 시세는 뒤에서 불러와 덧붙인다
+  async function loadWeb(pending: any) {
+    setWebLoading(true);
+    try {
+      const res = await fetch("/api/web-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pending) });
+      const w = await res.json();
+      setData((d: any) => d && ({
+        ...d,
+        sources: { ...d.sources, web: w.web },
+        warnings: [...d.warnings, ...(w.warnings ?? [])],
+        meta: { ...d.meta, webMs: w.webMs },
+      }));
+    } catch { /* 웹 시세 없이도 결과는 그대로 */ } finally { setWebLoading(false); }
+  }
 
   async function submit() {
     setBusy(true); setErr(""); setData(null);
@@ -25,7 +41,7 @@ export default function Home() {
       for (const f of files.slice(0, 10)) fd.append("photos", await shrink(f), f.name);
       const res = await fetch("/api/inspect", { method: "POST", body: fd });
       const json = await res.json();
-      if (!res.ok) setErr(json.error ?? "오류"); else setData(json);
+      if (!res.ok) setErr(json.error ?? "오류"); else { setData(json); if (json.webPending) loadWeb(json.webPending); }
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   }
 
@@ -45,7 +61,7 @@ export default function Home() {
       {data && (
         <section style={{ marginTop: 24, display: "grid", gap: 12 }}>
           <div style={{ fontSize: 40, fontWeight: 800 }}>
-            {data.grade.range.join("~")} {data.fadeTag && <span style={{ fontSize: 16, padding: "2px 8px", background: "#EEF0F3", color: "#111827", borderRadius: 8 }}>{data.fadeTag}</span>}
+            {data.grade.range.join("~")} {data.fadeTag && <span style={{ fontSize: 16, padding: "2px 8px", background: "#EEF0F3", color: "#4A5361", borderRadius: 8 }}>{data.fadeTag}</span>}
           </div>
           <div>{data.grade.reason} · 신뢰도 {data.price.confidence}</div>
           <div>{data.item.brand} {data.item.line} · {data.item.color} · {data.item.era} {data.item.size}</div>
@@ -65,10 +81,11 @@ export default function Home() {
           {data.unverified.length > 0 && <p>미확인: {data.unverified.join(", ")}</p>}
 
           <h3>하자 고지 문구</h3>
-          <pre style={{ whiteSpace: "pre-wrap", background: "#F3F4F6", color: "#111827", padding: 12, borderRadius: 8 }}>{data.texts.disclosure}</pre>
+          <pre style={{ whiteSpace: "pre-wrap", background: "#F3F4F6", color: "#1A1D23", padding: 12, borderRadius: 8 }}>{data.texts.disclosure}</pre>
 
           <h3>근거</h3>
-          <p>실거래 {data.sources.real.count}건 ({data.sources.real.level}{data.sources.real.colorMatched ? ", 같은 색상" : ""}) · 웹 {data.sources.web?.items?.length ?? 0}건</p>
+          <p>실거래 {data.sources.real.count}건 ({data.sources.real.level}{data.sources.real.colorMatched ? ", 같은 색상" : ""}) · 웹 {webLoading ? "찾는 중…" : `${data.sources.web?.items?.length ?? 0}건`}</p>
+          {data.sources.web?.items?.length > 0 && <ul>{data.sources.web.items.map((w: any, i: number) => <li key={i}>{w.platform} · {w.type === "real" ? "판매완료" : "판매 중"} · {won(w.price)}</li>)}</ul>}
           <ul>{data.sources.real.samples.map((s: any, i: number) => <li key={i}>{s.date} {s.name} {won(s.price)}</li>)}</ul>
           {data.warnings.map((w: string, i: number) => <p key={i} style={{ color: "#8A5A00" }}>⚠ {w}</p>)}
           <small>모델 {data.meta.model} · 검수 {(data.meta.inspectMs / 1000).toFixed(1)}초 · 웹 {(data.meta.webMs / 1000).toFixed(1)}초 · 전체 {(data.meta.totalMs / 1000).toFixed(1)}초</small>

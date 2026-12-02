@@ -6,6 +6,7 @@ import { AREAS, FADE_TAGS, ITEM_TYPES, KINDS, InspectResultZ, type InspectResult
 
 export const MAX_PHOTOS = 10;
 const CALL_TIMEOUT_MS = Number(process.env.GEMINI_CALL_TIMEOUT_MS ?? 40000); // 호출 1번 최대 대기
+const TEMPERATURE = Number(process.env.GEMINI_TEMPERATURE ?? 0);            // 같은 사진 → 같은 결과에 가깝게
 const TOTAL_BUDGET_MS = Number(process.env.GEMINI_TOTAL_BUDGET_MS ?? 75000); // 재시도 포함 전체 최대 대기
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -70,7 +71,7 @@ export async function inspectPhotos(
         const res = await withTimeout(gemini().models.generateContent({
           model,
           contents: [{ role: "user", parts }],
-          config: { responseMimeType: "application/json", responseSchema },
+          config: { responseMimeType: "application/json", responseSchema, temperature: TEMPERATURE, seed: 42 },
         }), CALL_TIMEOUT_MS);
         const parsed = InspectResultZ.parse(JSON.parse(res.text ?? ""));
         parsed.defects = parsed.defects.filter((d) => d.photo >= 1 && d.photo <= use.length); // 범위 밖 사진 번호 버림
