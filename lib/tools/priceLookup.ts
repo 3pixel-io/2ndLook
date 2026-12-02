@@ -1,5 +1,5 @@
 // 시세 조회 도구 — 실거래 장부에서 같은 종류를 걸러 중앙값을 낸다 (PRD 7.2)
-import { BRAND_ALIAS, COLOR_KEYWORDS, LOOKUP } from "../config";
+import { BRAND_ALIAS, COLOR_KEYWORDS, LOOKUP, NON_LVC_LOTS } from "../config";
 import type { LookupQuery, LookupResult, Trade } from "../types";
 
 const norm = (s: string) => s.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
@@ -9,10 +9,27 @@ export function normBrand(b: string): string {
   return norm(BRAND_ALIAS[key] ?? key);
 }
 
-/** "B11 Carpenter Pant" → ["b11"], "501xx" → ["501xx"] : 숫자가 들어간 모델 코드만 뽑는다 */
+/**
+ * "B11 Carpenter Pant" → ["b11"], "501xx" → ["501xx"] : 숫자가 들어간 모델 코드만 뽑는다
+ * 5자리 LOT(55501, 40517, 70646)는 기본 모델의 한 종류라 뒤 3자리(501, 517, 646)도 함께 뽑는다
+ */
 export function modelCodes(line?: string): string[] {
   if (!line) return [];
-  return (line.toLowerCase().match(/[a-z]*\d+[a-z]*/g) ?? []).filter((t) => t.length >= 2);
+  const codes = (line.toLowerCase().match(/[a-z]*\d+[a-z]*/g) ?? []).filter((t) => t.length >= 2);
+  const out: string[] = [];
+  for (const c of codes) {
+    out.push(c);
+    if (/^\d{5}$/.test(c)) out.push(c.slice(-3));
+  }
+  return [...new Set(out)];
+}
+
+/** LVC 복각인지: 이름에 LVC·복각이 있거나, 예외 목록에 없는 5자리 LOT가 있으면 LVC */
+export function isLvcName(s: string): boolean {
+  const t = s.toLowerCase();
+  if (/lvc|복각/.test(t)) return true;
+  const lots = t.match(/(?<!\d)\d{5}(?!\d)/g) ?? [];
+  return lots.some((l) => !NON_LVC_LOTS.includes(l));
 }
 
 export function median(xs: number[]): number | null {
@@ -39,17 +56,28 @@ export function priceLookup(trades: Trade[], q: LookupQuery): LookupResult {
     return b.length > 0 && (b === brand || b.includes(brand) || brand.includes(b));
   });
 
-  // 1순위: 모델 코드(501, B11) / 2순위: 품목 단어(후드집업 등)가 상품명에 있으면
+  // 1순위: 같은 LOT(55501) / 2순위: 같은 기본 모델(501) / 3순위: 품목 단어(후드집업) / 4순위: 브랜드
   const codes = modelCodes(q.line);
-  const words = codes.length ? codes : (q.line ?? "").toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
-  const byLine = words.length
-    ? byBrand.filter((t) => words.some((c) => t.name.toLowerCase().includes(c)))
-    : [];
+  const lots = codes.filter((c) => /^\d{5}$/.test(c));
+  const isLvc = isLvcName(q.line ?? "");
+  const has = (t: Trade, w: string) => t.name.toLowerCase().includes(w);
 
   let level: LookupResult["level"] = "none";
   let pool: Trade[] = [];
-  if (byLine.length > 0) { level = "line"; pool = byLine; }
-  else if (byBrand.length > 0) { level = "brand"; pool = byBrand; }
+  const byLot = lots.length ? byBrand.filter((t) => lots.some((l) => has(t, l))) : [];
+  if (byLot.length > 0) { level = "lot"; pool = byLot; }
+  else {
+    const words = codes.length ? codes : (q.line ?? "").toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+    let byLine = words.length ? byBrand.filter((t) => words.some((c) => has(t, c))) : [];
+    // LVC 복각과 일반 빈티지는 시세가 달라서 섞지 않는다 (있을 때만 좁힘)
+    if (byLine.length) {
+      const lvc = byLine.filter((t) => isLvcName(t.name));
+      if (isLvc && lvc.length > 0) byLine = lvc;
+      else if (!isLvc && lvc.length < byLine.length) byLine = byLine.filter((t) => !isLvcName(t.name));
+    }
+    if (byLine.length > 0) { level = "line"; pool = byLine; }
+    else if (byBrand.length > 0) { level = "brand"; pool = byBrand; }
+  }
 
   // 같은 색상이 충분하면 색상으로 좁힘
   let colorMatched = false;
@@ -70,6 +98,7 @@ export function priceLookup(trades: Trade[], q: LookupQuery): LookupResult {
 
   return {
     level,
+    lotMissed: lots.length > 0 && level !== "lot",
     median: median(kept.map((t) => t.price)),
     count: kept.length,
     removed: pool.length - kept.length,

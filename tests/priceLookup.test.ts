@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceLookup, modelCodes, normBrand, median } from "../lib/tools/priceLookup";
+import { priceLookup, modelCodes, normBrand, median, isLvcName } from "../lib/tools/priceLookup";
 import type { Trade } from "../lib/types";
 
 const t = (name: string, price: number, extra: Partial<Trade> = {}): Trade => ({
@@ -83,5 +83,62 @@ describe("priceLookup", () => {
     expect(r.level).toBe("none");
     expect(r.median).toBeNull();
     expect(r.count).toBe(0);
+  });
+});
+
+describe("LVC 5자리 LOT", () => {
+  it("70646 → 646도 함께 찾는다", () => {
+    expect(modelCodes("70646")).toEqual(["70646", "646"]);
+    expect(modelCodes("LVC 47501")).toEqual(["47501", "501"]);
+  });
+  it("LOT 70646 옷이 646 거래와 매칭된다 (브랜드 평균으로 빠지지 않음)", () => {
+    const pool = [...trades, t("리바이스 646 LVC 2007 빅e w34", 150000)];
+    const r = priceLookup(pool, { brand: "Levi's", line: "70646" });
+    expect(r.level).toBe("line");
+    expect(r.median).toBe(150000);
+  });
+});
+
+describe("LOT 단계별 매칭", () => {
+  const pool = [
+    ...trades,
+    t("리바이스 LVC 55501 w32", 210000),
+    t("리바이스 LVC 55501 w34", 230000),
+    t("리바이스 lvc 83501 w33", 180000),
+    t("리바이스 90s 오렌지탭 40517 34x31", 154000),
+    t("리바이스 517 usa 33x34", 110000),
+  ];
+  it("같은 LOT 거래가 있으면 그것만 쓴다 (55501 → 55501 2건)", () => {
+    const r = priceLookup(pool, { brand: "Levi's", line: "LVC 55501" });
+    expect(r.level).toBe("lot");
+    expect(r.count).toBe(2);
+  });
+  it("같은 LOT이 없으면 기본 모델로, LVC면 LVC끼리 (LVC 47501 → LVC 501 계열)", () => {
+    const r = priceLookup(pool, { brand: "Levi's", line: "LVC 47501" });
+    expect(r.level).toBe("line");
+    expect(r.samples.every((s) => /lvc/i.test(s.name))).toBe(true);
+  });
+  it("일반 501은 LVC 복각 거래를 섞지 않는다", () => {
+    const r = priceLookup(pool, { brand: "Levi's", line: "501" });
+    expect(r.samples.some((s) => /lvc/i.test(s.name))).toBe(false);
+  });
+  it("40517은 LVC가 아니어도 517 계열로 찾는다", () => {
+    const r = priceLookup(pool, { brand: "Levi's", line: "20517" });
+    expect(r.level).toBe("line");
+    expect(r.count).toBe(2);
+  });
+});
+
+describe("LVC 판별", () => {
+  it("5자리 LOT는 기본이 LVC, 예외 LOT는 일반", () => {
+    expect(isLvcName("리바이스 55501 w32")).toBe(true);
+    expect(isLvcName("70646")).toBe(true);
+    expect(isLvcName("리바이스 90s 오렌지탭 40517 34x31")).toBe(false);
+    expect(isLvcName("리바이스 501 usa 97년")).toBe(false);
+  });
+  it("LVC 표시 없이 70646만 와도 LVC 거래와 비교한다", () => {
+    const pool = [...trades, t("리바이스 646 LVC 2007 빅e w34", 150000), t("리바이스 70s 646 벨바텀 코듀로이 그린 w34", 163800)];
+    const r = priceLookup(pool, { brand: "Levi's", line: "70646" });
+    expect(r.median).toBe(150000);
   });
 });

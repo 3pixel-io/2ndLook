@@ -4,7 +4,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 문서 버전 | v1.0 |
+| 문서 버전 | v1.1 (12-02: Stitch, 참고 사례 검색(선택), 모델 대체·재시도 반영) |
 | 작성일 | 2026-11-30 |
 | 작성자 | 노은철 |
 | 저장소 | https://github.com/3pixel-io/2ndLook |
@@ -41,7 +41,8 @@
  │       ├─ ④ priceLookup()    ── 코드: trades.csv 중앙값                              │
  │       │                     └─ Gemini + Google 검색 그라운딩 ── 웹 시세(실거래/호가)   │
  │       ├─ ⑤ priceCalc()      ── 코드 ── 추천가·최대 매입가·도착가·신뢰도              │
- │       └─ ⑥ review()         ── 코드 규칙 점검 + Gemini(문구 생성: 하자 고지·협상 포인트) │
+ │       ├─ ⑥ review()         ── 코드 규칙 점검 + Gemini(문구 생성: 하자 고지·협상 포인트) │
+ │       └─ (선택) findSimilarCases() ── 임베딩 메모리 검색 ── 참고한 내 거래 3건          │
  │                                                                                   │
  │  Secret Manager ── GEMINI_API_KEY (환경 변수로 주입)                                │
  │  Cloud Storage  ── gs://2ndlook-data/trades.csv (컨테이너 시작 시 1회 읽어 메모리 보관) │
@@ -71,7 +72,8 @@
 | 아이콘 | lucide-react | – |
 | 차트 | Recharts (가로 막대 1종) | 직접 SVG로 대체 가능 |
 | 모델 SDK | `@google/genai` (Google Gen AI SDK) | – |
-| 모델 | Gemini Flash 계열 (검수·검색·문구) | 정확도 부족 시 검수 호출만 상위 모델로 |
+| 모델 | 검수: Gemini Flash 계열 (기본 `gemini-3.8-flash`, 붐비면 3.7 → 3.6으로 자동 전환) / 문구: Flash-Lite 계열 | 503·429는 2초·5초 재시도 후 다음 모델 |
+| 임베딩 (선택) | Gemini 임베딩 모델 | 참고 사례 검색(F-04-1)용. 판매글 임베딩은 미리 계산해 JSON 저장 |
 | 검증 | zod (모델 JSON 검증) | 스키마 위반 시 1회 재시도 |
 | CSV | papaparse | – |
 | 이미지 축소 | 브라우저 Canvas (`createImageBitmap` → `toBlob`) | 서버 이미지 라이브러리 불필요 |
@@ -79,16 +81,20 @@
 | 런타임 | Node.js LTS | – |
 | 배포 | Cloud Run (소스 배포 또는 Dockerfile) | Plan B: ADK + Agent Runtime |
 | 비밀 | Secret Manager | 로컬은 `.env.local` |
-| 데이터 | Cloud Storage (CSV 1개) | BigQuery·벡터 DB 미사용 |
+| 데이터 | Cloud Storage (CSV 1개 + 선택: 임베딩 JSON 1개) | BigQuery·외부 벡터 DB 미사용 |
 | 로그 | Cloud Logging (구조화 JSON 로그) | 사진·개인정보는 로그에 남기지 않음 |
 | 비용 | Cloud Billing 예산 알림 1만 원 | 50% / 90% / 100% |
-| 개발 도구 | Antigravity (Fast + Flash 기본) | 막힐 때만 Planning·상위 모델 |
-| 프로토타입 | Gemini Enterprise Agent Designer | 12-01 지시문 시험용 |
+| 화면 디자인 | **Stitch** | Design System PRD의 토큰·컴포넌트·화면 구성을 프롬프트로 넣어 생성 → `design/` → 구현 |
+| 개발 도구 | Antigravity / VS Code | 큰 작업은 Planning 모드(상위 모델)로 계획 → Flash로 실행 |
+| 프로토타입 | Gemini Enterprise Agent Designer | 12-01 지시문 시험용 (건너뜀) |
 
 ### 3.1 쓰지 않는 것과 이유
 | 기술 | 이유 | 다시 볼 시점 |
 |---|---|---|
-| RAG / 벡터 DB | 637건은 코드로 걸러 중앙값을 내는 게 정확하고 일관적이다 | 판매글 설명 같은 문서 데이터가 쌓일 때 |
+| RAG로 **가격 계산** | 637건은 코드로 걸러 중앙값을 내는 게 정확하고 일관적이다. RAG는 참고 사례 카드·문구 말투에만 쓴다(F-04-1) | – |
+| Pinecone (외부 벡터 DB) | 사례 수백 건은 메모리 검색이 더 빠르고(1ms 미만) 시연 중 외부 의존이 없다 | 사용자 검수 기록이 실시간으로 쌓일 때, 또는 수천 건 이상 |
+| LangChain.js | 호출 3개짜리 구조는 `@google/genai` 직접 호출이 더 단순하다 | 체인·도구가 크게 늘 때 |
+| Supabase | 사진·검수 기록을 저장하지 않는다 | 피드백 루프(등급 맞음/틀림) 도입 때. pgvector로 사례 검색 저장소도 겸함 |
 | MCP | 웹 검색은 그라운딩, 실거래는 코드 도구로 충분 | 플랫폼 공식 API 연동 때 |
 | A2A | 외부 에이전트와 협력할 일이 없다 | – |
 | ADK | MVP는 API Route에서 도구를 직접 부르는 쪽이 빠르다 | 도구가 늘거나 흐름 제어가 복잡해질 때 |
@@ -242,7 +248,10 @@ export async function inspectPhotos(images: { data: string; mime: string }[]) {
 | `priceLookup(item)` | 브랜드·카테고리·품목으로 필터 → 중앙값의 0.5배 미만·2배 초과 제거 → 중앙값, 건수. 없으면 브랜드만으로 넓혀 재시도 | 표본 0/1/5/20건 |
 | `priceCalc(median, grade, category, overseas?)` | 추천가 = 중앙값 × 배수 / 최대 매입가 = 추천가 × (1 − 마진) − 3,800 / 도착가 = 물품가 × 환율 + 배송비 + 관부가세 / 신뢰도 규칙 | 등급별·카테고리별·해외 여부 |
 
-- 배수·마진·관세율은 `lib/config.ts` 한 곳에만 둔다. 12-01에 501 16건으로 배수를 확정하면 이 파일만 고친다
+| `findSimilarCases(query, k=3)` (선택) | 질의(옷 종류 + 하자 요약)를 임베딩 → 미리 계산한 판매글 임베딩과 코사인 유사도 → 상위 3건. 같은 브랜드를 먼저 거른 뒤 검색 | 유사도 내림차순, 같은 사례 중복 없음 |
+
+- 배수·마진·관세율은 `lib/config.ts` 한 곳에만 둔다
+- `findSimilarCases`는 함수 하나로 감싸 둬서, 나중에 Pinecone·pgvector로 바꿀 때 안쪽만 교체한다
 
 ### 5.4 오케스트레이션 (메인 에이전트 역할)
 ```ts
@@ -300,7 +309,8 @@ return json(200, { ...insp, grade, price, texts, warnings: issues });
 |---|---|---|---|
 | `GEMINI_API_KEY` | `.env.local` | Secret Manager → 환경 변수 | **절대 커밋·채팅·메일에 쓰지 않음** |
 | `GEMINI_MODEL_INSPECT` | `.env.local` | 환경 변수 | 12-01 고정 |
-| `GEMINI_MODEL_TEXT` | `.env.local` | 환경 변수 | 검색·문구용 |
+| `GEMINI_MODEL_FALLBACKS` | `.env.local` | 환경 변수 | 검수 대체 모델 목록 (예: `gemini-3.7-flash,gemini-3.6-flash`) |
+| `GEMINI_MODEL_TEXT` | `.env.local` | 환경 변수 | 검색·문구용 (Flash-Lite 계열) |
 | `TRADES_CSV_URI` | 로컬 경로 | `gs://2ndlook-data/trades.csv` | – |
 | `FX_USD_KRW` 등 | `.env.local` | 환경 변수 | 환율 기준값, 리포트에 기준일 표시 |
 
@@ -404,8 +414,8 @@ gcloud run deploy secondlook \
 |---|---|---|
 | 12-01 (화) | 저장소 정리(`.gitignore`, README), Next.js 생성, `config.ts`·`gradeRule`·`priceLookup` + 단위 테스트, 501 16건으로 배수 확정, Agent Designer로 지시문 시험, 모델 이름 고정 | 테스트 통과 |
 | 12-02 (수) | 호출 A·B·C 구현, `/api/inspect` 연결, 업로드·리포트 화면 1차 | 로컬에서 사진 → 리포트 |
-| 12-03 (목) | GCS·Secret Manager 설정, **Cloud Run 배포**, 컴포넌트 다듬기, 차트 | 배포 URL 동작 |
-| 12-04 (금) | `eval/run.ts`로 지표 측정, 지시문 보정, 응답 시간 측정, 백업 영상 | 지표 표 완성, MVP 완료 |
+| 12-03 (목) | **Stitch로 화면 생성 → `design/` → 구현**, GCS·Secret Manager 설정, **Cloud Run 배포**, 차트 | 배포 URL 동작 |
+| 12-04 (금) | `eval/run.ts`로 45벌 지표 측정, 지시문 보정, 응답 시간 측정, 백업 영상. 시간 되면 `findSimilarCases` + 임베딩 JSON | 지표 표 완성, MVP 완료 |
 | 12-05 (토) | 시연 시간에 최소 인스턴스 1, 끝나면 0 | 시연 성공 |
 
 ---
@@ -420,3 +430,6 @@ gcloud run deploy secondlook \
 | 4 | Gemini 호출 3회 분리 | 구조화 출력·검색 도구 조합 제약, 문구 환각 방지 | 한 번에 다 처리 |
 | 5 | 사진·검색 결과 비저장 | 저작권·개인정보 위험 최소화 | 이력 저장 |
 | 6 | Agent Designer는 프로토타입만 | 라이선스 계정만 접속 가능 | Agent Designer 앱을 최종 화면으로 |
+| 7 | 화면은 Stitch로 생성 후 구현 | 디자인 시간 단축, 수업 도구 활용 | 처음부터 직접 코딩 |
+| 8 | 참고 사례 검색은 메모리 벡터 검색 (선택 기능) | 사례 수백 건, 시연 안정성 | Pinecone·LangChain 즉시 도입 |
+| 9 | 검수 모델 자동 전환 + 재시도 | 12-02 첫 시험에서 503(붐빔) 발생 | 단일 모델 고정 |

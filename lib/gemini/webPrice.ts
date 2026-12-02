@@ -5,7 +5,7 @@ export interface WebPrice { price: number; type: "real" | "ask"; platform: strin
 
 const MODEL_TEXT = () => process.env.GEMINI_MODEL_TEXT || "gemini-3.5-flash-lite";
 
-export async function webPrice(q: { brand: string; line: string; color?: string; type?: string }, timeoutMs = 15000): Promise<{ items: WebPrice[]; median: number | null } | null> {
+export async function webPrice(q: { brand: string; line: string; color?: string; type?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 10000)): Promise<{ items: WebPrice[]; median: number | null } | null> {
   const query = [q.brand, q.line, q.color, "중고"].filter(Boolean).join(" ");
   const prompt = `"${query}" 의 국내 중고 시세를 번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 공개 페이지에서 찾아라.
 판매완료(sold)는 type "real", 판매 중은 type "ask"로 구분한다. 가격은 원화 정수(해외는 1달러=1400원으로 환산).

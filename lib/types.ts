@@ -40,7 +40,8 @@ export interface LookupQuery {
 export type Confidence = "high" | "medium" | "low";
 
 export interface LookupResult {
-  level: "line" | "brand" | "none";   // 어느 수준에서 찾았는지
+  level: "lot" | "line" | "brand" | "none";   // lot=같은 LOT(55501), line=같은 기본 모델(501), brand=브랜드 평균
+  lotMissed?: boolean; // LOT(55501)을 찾았지만 같은 LOT 거래가 없어 기본 모델(501)로 계산함
   median: number | null;
   count: number;                       // 이상치 제거 후 건수
   removed: number;                     // 이상치로 뺀 건수

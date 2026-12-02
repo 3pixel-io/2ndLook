@@ -4,7 +4,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 문서 버전 | v1.0 (기획서 1차 픽스 기준) |
+| 문서 버전 | v1.1 (12-02: Stitch 화면 작업, 참고 사례 검색 선택 기능 추가) |
 | 작성일 | 2026-11-30 |
 | 작성자 | 노은철 |
 | 저장소 | https://github.com/3pixel-io/2ndLook |
@@ -114,7 +114,21 @@
 
 **완료 기준**: 배포 URL에서 사진을 올리면 리포트와 차트가 보인다.
 
-### F-04 선택 기능
+### F-04 선택 기능 (F-01~F-03 완료 후, 우선순위 순)
+
+#### F-04-1 참고한 내 거래 3건 (사례 검색, RAG) — 12-04 시간 되면
+| ID | 요구사항 |
+|---|---|
+| F-04-1a | 내 과거 판매글(등급·상태 설명·판매가)을 Gemini 임베딩으로 벡터화해 둔다 (MVP: 47건 → 약 200건) |
+| F-04-1b | 검수 결과(옷 종류 + 하자 목록 + 페이딩)를 질문으로, 비슷한 과거 거래 3건을 찾는다 |
+| F-04-1c | 리포트에 **"참고한 내 거래" 카드**로 보여준다: 당시 등급, 판매가, 상태 설명 한 줄, 유사도 |
+| F-04-1d | 찾은 사례의 상태 설명을 하자 고지 문구 예시로 넣어, 문구를 내 판매글 말투로 만든다 |
+| 원칙 | **등급과 가격은 지금처럼 규칙 도구가 정한다.** 사례 검색은 근거 카드와 문구 말투에만 쓴다 (일관성 유지) |
+| 저장소 | MVP는 임베딩 JSON 파일 + 메모리 검색 (새 키·외부 서비스 없음). 사용자 검수 기록이 실시간으로 쌓이는 단계에서 Pinecone 또는 Supabase(pgvector)로 전환. 검색은 `findSimilarCases()` 함수 하나로 감싸 교체가 쉽게 |
+
+**완료 기준**: 501 B등급 옷을 검수하면 비슷한 하자의 내 501 거래 3건이 카드로 나오고, 고지 문구가 내 판매글 형식("• Condition - n/10 …")을 따른다.
+
+#### F-04-2 기타
 - 신발·가방 검수 (품목별 관세율로 도착가 계산)
 - 판매자 호가를 넣으면 "사세요 / 협상 / 패스" 판정
 
@@ -190,6 +204,7 @@
 | `grade_rule` | defects[], unverified_areas[] | grade, grade_range | TypeScript 함수 |
 | `price_lookup` | brand, category, type, era | median, count, samples[], source_type(실거래/호가) | CSV 필터 + 중앙값, 웹은 Google 검색 그라운딩 |
 | `price_calc` | median, grade(range), category, 해외 여부 | sell_price, buy_max, arrival_price, confidence | TypeScript 함수 |
+| `find_similar_cases` (선택, F-04-1) | 옷 종류 + 하자 요약 텍스트 | 비슷한 내 과거 거래 3건 (등급·판매가·설명·유사도) | Gemini 임베딩 + 메모리 코사인 유사도 |
 
 ### 6.4 메인 에이전트 지시문 (초안)
 > 너는 중고 옷 검수 전문가다. 사진 세트를 받으면 목·소매 끝·밑단·겨드랑이·지퍼와 단추·원단 전체를 부위별로 살펴 얼룩, 구멍, 해짐, 늘어짐, 보풀, 색 바램을 찾는다. 하자마다 사진 번호와 부위를 근거로 정해진 JSON 형식에 적는다. 등급은 직접 정하지 않고 등급 규칙 도구에 맡긴다. 보이지 않는 부위는 지어내지 말고 "미확인"으로 표시한다. 사용자에게 되묻지 말고 있는 사진으로 먼저 결론을 낸 뒤, 정확도를 높일 사진을 선택적으로 권한다. 가격은 직접 계산하지 않고 시세 조회 도구와 가격 계산 도구의 결과를 쓴다. 모든 가격에 출처를 붙이고, 다른 판매자의 사진·설명은 옮기지 않는다.
@@ -251,6 +266,7 @@ function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null
 |---|---|
 | 적정 시세 | 같은 종류 판매완료가에서 중앙값의 0.5배 미만·2배 초과를 빼고 중앙값 |
 | 등급 배수 (12-01 잠정) | 데님·워크: S 1.10 / A 1.00 / B 0.90 / C 0.90 (501·B11 실거래상 등급별 차이가 작음, 가격은 범위로 표시)<br>그 외(스웻·후드·티 등): S 1.15 / A 1.00 / B 0.85 / C 0.55 (러셀 후드집업 C/B 0.62) |
+| 배수 교차 확인 (12-02) | MerRec(Mercari US 2023, CC BY-NC 4.0) 일반 중고 의류 **등록가** 57만 건, 같은 브랜드·세부 카테고리 안 비율. Like new/Good: 1.07~1.24 → S 배수와 일치. Fair/Good: 0.60~0.77 (데님 0.75) → 일반 중고는 B 감가가 더 큼. 빈티지 장부의 데님 B 0.90은 "빈티지 데님은 사용감 감가가 작다"는 차이로 해석. Poor 표본 부족(5~10묶음)으로 C는 미확인. 배수는 장부 기준 유지, 메르카리는 방향 확인용 |
 | 판매 추천가 | 적정 시세 × 등급 배수 |
 | 해외 도착가 | 물품가 × 환율 + 국제배송비 + 관부가세 |
 | 관부가세 | 의류·신발 관세 13%, 가방 8%, 부가세 10%. 자가사용 면세 $150 (미국 $200). 사업 목적 매입은 과세 |
@@ -337,9 +353,12 @@ function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null
 | 데이터 | 실거래 CSV 637건 (Cloud Storage) | 이 규모에서는 DB·BigQuery 불필요 |
 | 배포 | Cloud Run | 공개 URL, 최소 인스턴스 0 |
 | 비밀 관리 | Secret Manager | API 키 노출 방지 |
-| 개발 | Antigravity (Fast + Flash 기본) | 바이브코딩으로 빠른 반복 |
-| 프로토타입 | Gemini Enterprise Agent Designer | 12-01 지시문·흐름 시험 |
-| 미사용 | ADK(도구가 늘면 전환), MCP, A2A, RAG(코드 조회로 대체) | MVP 범위에서 불필요 |
+| 화면 디자인 | **Stitch** | Design System PRD를 넣어 업로드·리포트 화면을 생성 → design/ 폴더 → Antigravity로 구현 |
+| 개발 | Antigravity / VS Code (큰 작업은 Planning 모드로 계획 → Flash로 실행) | 바이브코딩으로 빠른 반복 |
+| 문구 생성 모델 | Gemini Flash-Lite 계열 | 하자 고지 문구처럼 짧은 글은 가볍고 빠른 모델로 |
+| 사례 검색 (선택) | Gemini 임베딩 + 메모리 벡터 검색 | RAG. 사례 수백 건까지는 외부 벡터 DB 없이 충분 |
+| 프로토타입 | Gemini Enterprise Agent Designer | 12-01 지시문·흐름 시험 (건너뜀) |
+| 미사용 | ADK(도구가 늘면 전환), MCP, A2A, LangChain(SDK 직접 호출이 더 단순), Pinecone·Supabase(17장 확장 단계) | MVP 범위에서 불필요 |
 
 ### 디렉터리 (예시)
 ```
@@ -352,9 +371,12 @@ function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null
 │  ├─ gemini.ts             # 식별·하자 찾기 (구조화 출력)
 │  ├─ gradeRule.ts          # 등급 규칙 도구
 │  ├─ priceLookup.ts        # 시세 조회 도구
-│  └─ priceCalc.ts          # 가격 계산 도구
+│  ├─ priceCalc.ts          # 가격 계산 도구
+│  └─ similarCases.ts       # (선택) 참고 사례 검색
+├─ design/                  # Stitch 화면 결과
 ├─ data/
-│  └─ trades.csv            # 실거래 637건 (개인정보 없음)
+│  ├─ trades.csv            # 실거래 637건 (개인정보 없음)
+│  └─ cases.embeddings.json # (선택) 판매글 임베딩
 ├─ eval/
 │  └─ answer_key.csv        # 정답 데이터 30~50건
 ├─ .env.local               # 커밋 금지
@@ -393,9 +415,9 @@ function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null
 | 날짜 | 목표 |
 |---|---|
 | 12-01 (화) | 기준표 확정, 501 16건으로 등급 배수 확정, Agent Designer로 지시문 시험, F-01 테스트, 직접 검수 시간 측정, `gradeRule`·`priceLookup` 작성 |
-| 12-02 (수) | 웹앱에 Gemini 검수와 도구 연결, F-02 리포트, 실사용 검증 |
-| 12-03 (목) | 리포트 형식 고정, **Cloud Run 배포 (F-03)**, 챗봇 비교 장면, 피칭 슬라이드 뼈대 |
-| 12-04 (금) | 지표 측정·지시문 보정, 슬라이드 숫자 반영, 백업 영상 → **MVP 완성** |
+| 12-02 (수) | 도구 3개·테스트(12-01분), Gemini 검수 연결, 정답 10벌 1차 평가(정확 80%·1등급 이내 100%), `/api/inspect` + 최소 화면, 실사용 검증 |
+| 12-03 (목) | **Stitch로 업로드·리포트 화면 생성 → 구현**, 리포트 형식 고정, **Cloud Run 배포 (F-03)**, 챗봇 비교 장면, 피칭 슬라이드 뼈대 |
+| 12-04 (금) | 정답 45벌 전체 평가·지시문 보정, 슬라이드 숫자 반영, 백업 영상 → **MVP 완성**. 시간 되면 F-04-1 참고 사례 검색 |
 | 12-05 (토) | 1차 점검, 10분 피칭 + 라이브 시연 |
 
 ### 12-05 시연 장면
@@ -425,6 +447,8 @@ function gradeRule(defects: Defect[], unverified: string[], fade: FadeTag | null
 3. 일치율 외에 등급 판별을 더 확실하게 보여줄 지표는 무엇인가? (후보: 지인 1~2명과의 사람 간 일치율)
 
 ## 17. 이후 확장 (MVP 이후)
+- 검수 기록·사용자 피드백("이 등급 맞아요/틀려요") 저장 → 기준표·배수 보정 루프 (Supabase, RLS 적용, 사진 미저장)
+- 사례가 실시간으로 쌓이면 참고 사례 검색 저장소를 Pinecone 또는 Supabase pgvector로 전환
 - 신발·가방, 다른 중고 품목으로 확장
 - 사용자 동의 기반 실거래 데이터 축적
 - 플랫폼 공식 API·제휴 (판매글 작성 화면에 검수 연결)

@@ -24,3 +24,8 @@ next-env.d.ts
 *.tsbuildinfo
 .vercel
 coverage/
+
+eval/results/
+data/external/
+
+data/external/

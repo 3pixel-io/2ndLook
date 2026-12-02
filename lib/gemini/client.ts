@@ -2,9 +2,22 @@
 import { GoogleGenAI } from "@google/genai";
 
 let ai: GoogleGenAI | null = null;
+/**
+ * 두 가지 방식 중 하나로 연결한다.
+ * - Vertex AI (GCP 크레딧으로 결제): GOOGLE_GENAI_USE_VERTEXAI=true, GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION=global
+ *   API 키 없이 로그인 정보(로컬: gcloud auth application-default login / Cloud Run: 서비스 계정)로 인증
+ * - AI Studio 키: GEMINI_API_KEY (무료 체험 크레딧 $300은 여기에 쓸 수 없음)
+ */
 export function gemini(): GoogleGenAI {
-  if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY가 없어요 (.env.local 확인)");
-  ai ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  if (ai) return ai;
+  if (process.env.GOOGLE_GENAI_USE_VERTEXAI === "true") {
+    const project = process.env.GOOGLE_CLOUD_PROJECT;
+    if (!project) throw new Error("GOOGLE_CLOUD_PROJECT가 없어요 (.env.local 확인)");
+    ai = new GoogleGenAI({ vertexai: true, project, location: process.env.GOOGLE_CLOUD_LOCATION || "global" });
+  } else {
+    if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY가 없어요 (.env.local 확인)");
+    ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  }
   return ai;
 }
 

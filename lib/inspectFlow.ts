@@ -20,11 +20,12 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean 
 
   const real = priceLookup(trades, { brand: r.item.brand, line: r.item.line, color: r.item.color });
 
-  // 실거래가 충분하면 웹 검색을 건너뛴다 (시간 절약)
+  // 같은 모델 실거래가 충분하면 웹 검색을 건너뛴다 (시간 절약). 브랜드 평균뿐이면 웹으로 보완
   const t1 = Date.now();
-  const needWeb = opts.web !== false && real.count < CONFIDENCE.HIGH_MIN_REAL;
+  const needWeb = opts.web !== false && (real.count < CONFIDENCE.HIGH_MIN_REAL || real.level === "brand" || !!real.lotMissed);
   const web = needWeb ? await webPrice({ brand: r.item.brand, line: r.item.line, color: r.item.color }) : null;
   const webMs = Date.now() - t1;
+  console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${needWeb ? `${webMs}ms, ${web?.items?.length ?? 0}건` : "건너뜀"} · 실거래 ${real.count}건(${real.level})`);
 
   const useReal = real.median != null;
   const price = priceCalc({
@@ -34,11 +35,14 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean 
     gradeRange: grade.range,
     category: real.category,
     webMedian: useReal ? web?.median ?? null : null,
+    level: real.level,
+    lotMissed: real.lotMissed,
   });
 
   // 점검: 규칙과 맞지 않는 부분은 warnings로
   const warnings = [...price.warnings];
   if (real.level === "brand") warnings.push("같은 모델 거래가 없어 같은 브랜드 거래로 계산했어요");
+  if (real.lotMissed && real.level === "line") warnings.push("같은 LOT 거래가 없어 같은 기본 모델 거래로 계산했어요");
   if (r.item.confidence < 0.5) warnings.push("옷 식별이 불확실해요. 택 사진을 추가하면 정확해져요");
 
   return {

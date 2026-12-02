@@ -72,3 +72,6 @@ export const COLOR_KEYWORDS: Record<string, string[]> = {
   tan: ["탄", "tan", "베이지"],
   blue: ["연청", "중청", "blue"],
 };
+
+/** 리바이스 5자리 LOT는 보통 LVC 복각. 아래는 LVC가 아닌 일반 빈티지 LOT(예외)만 적는다 */
+export const NON_LVC_LOTS = ["20517", "40517"];

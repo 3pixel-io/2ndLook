@@ -15,6 +15,8 @@ export interface PriceInput {
   gradeRange: Grade[];          // gradeRule().range
   category: string | null;
   webMedian?: number | null;    // 웹 시세 (실거래와 비교용)
+  lotMissed?: boolean;          // 같은 LOT 거래 없이 기본 모델로 계산했는지
+  level?: "lot" | "line" | "brand" | "none"; // 실거래를 어느 수준에서 찾았는지 (brand면 같은 모델이 아님)
 }
 
 export interface PriceOutput {
@@ -25,10 +27,11 @@ export interface PriceOutput {
   warnings: string[];
 }
 
-export function confidenceOf(p: Pick<PriceInput, "baseSource" | "realCount" | "gradeRange" | "median" | "webMedian">): Confidence {
+export function confidenceOf(p: Pick<PriceInput, "baseSource" | "realCount" | "gradeRange" | "median" | "webMedian" | "level" | "lotMissed">): Confidence {
   if (p.median == null || p.baseSource === "ask" || p.realCount === 0) return "low";
+  if (p.level === "brand") return "low"; // 같은 모델이 아닌 브랜드 평균은 참고용
   if (p.webMedian && Math.abs(p.webMedian - p.median) / p.median >= CONFIDENCE.WEB_DIFF_LOW) return "low";
-  if (p.realCount >= CONFIDENCE.HIGH_MIN_REAL && p.gradeRange.length === 1) return "high";
+  if (p.realCount >= CONFIDENCE.HIGH_MIN_REAL && p.gradeRange.length === 1 && !p.lotMissed) return "high";
   return "medium";
 }
 

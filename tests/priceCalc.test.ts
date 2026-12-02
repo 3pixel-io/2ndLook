@@ -64,3 +64,12 @@ describe("arrivalPrice (관부가세)", () => {
     expect(r.exempt).toBe(true);
   });
 });
+
+describe("브랜드 평균 신뢰도", () => {
+  it("같은 모델이 없어 브랜드 평균이면 신뢰도 low", () => {
+    expect(confidenceOf({ median: 115000, baseSource: "real", realCount: 13, gradeRange: ["B"], level: "brand" })).toBe("low");
+  });
+  it("같은 LOT 거래 없이 기본 모델로 계산하면 high가 되지 않는다", () => {
+    expect(confidenceOf({ median: 104000, baseSource: "real", realCount: 5, gradeRange: ["B"], level: "line", lotMissed: true })).toBe("medium");
+  });
+});
