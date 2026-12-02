@@ -1,0 +1,74 @@
+// 숫자는 여기 한 곳에만 둔다. 12-01 확정·잠정값 (docs/2ndLook_PRD.md 7장)
+import type { Grade } from "./types";
+
+export type PriceGroup = "denim_work" | "other";
+
+/** 카테고리 → 가격 그룹 */
+export const CATEGORY_GROUP: Record<string, PriceGroup> = {
+  "데님·워크·밀리터리": "denim_work",
+};
+export const priceGroupOf = (category: string | null | undefined): PriceGroup =>
+  (category && CATEGORY_GROUP[category]) || "other";
+
+/** 등급 배수 (12-01 잠정: 501·B11·러셀 47건 기준) */
+export const GRADE_MULTIPLIER: Record<PriceGroup, Record<Grade, number>> = {
+  denim_work: { S: 1.1, A: 1.0, B: 0.9, C: 0.9 },   // 데님·워크는 상태보다 개체 특성 영향이 큼
+  other:      { S: 1.15, A: 1.0, B: 0.85, C: 0.55 }, // 러셀 후드집업 C/B 0.62
+};
+
+/** 카테고리별 목표 마진 (최대 매입가 계산용) */
+export const CATEGORY_MARGIN: Record<string, number> = {
+  "아카이브·디자이너": 0.32,
+  "스트리트·스포츠": 0.44,
+  "데님·워크·밀리터리": 0.46,
+  "잡화·기타": 0.51,
+  "빈티지 그래픽": 0.55,
+  "밴드·아티스트": 0.55,
+};
+export const DEFAULT_MARGIN = 0.45;
+
+/** 배송·포장비 (원) */
+export const SHIPPING_COST = 3800;
+
+/** 시세 조회 규칙 */
+export const LOOKUP = {
+  OUTLIER_LOW: 0.5,       // 중앙값의 0.5배 미만 제거
+  OUTLIER_HIGH: 2.0,      // 중앙값의 2배 초과 제거
+  MIN_COLOR_MATCH: 3,     // 같은 색상이 3건 이상이면 색상으로 좁힘
+  SAMPLE_SIZE: 5,
+};
+
+/** 신뢰도 규칙 (PRD 7.3) */
+export const CONFIDENCE = {
+  HIGH_MIN_REAL: 5,       // 실거래 5건 이상 + 등급 확정 → 높음
+  WEB_DIFF_LOW: 0.3,      // 실거래와 웹 시세 차이 30% 이상 → 낮음
+  RANGE_SPREAD: { high: 0.1, medium: 0.15, low: 0.2 }, // 범위 표시 폭 (±)
+};
+
+/** 관부가세 (해외 직구 도착가) */
+export const CUSTOMS = {
+  DUTY: { clothing: 0.13, shoes: 0.13, bag: 0.08 } as const,
+  VAT: 0.1,
+  EXEMPT_USD: 150,        // 자가사용 면세 한도
+  EXEMPT_USD_US: 200,     // 미국발
+};
+
+/** 브랜드 별칭 → 장부 표기 */
+export const BRAND_ALIAS: Record<string, string> = {
+  "levi's": "levis", "리바이스": "levis", "levi": "levis",
+  "russell athletic": "russell", "러셀": "russell", "러셀 애슬레틱": "russell",
+  "칼하트": "carhartt", "carhartt wip": "carhartt",
+};
+
+/** 색상 키워드 (상품명 매칭용) */
+export const COLOR_KEYWORDS: Record<string, string[]> = {
+  black: ["블랙", "흑청", "blk", "black"],
+  navy: ["네이비", "navy", "mdt"],
+  gray: ["그레이", "회색", "gray", "grey"],
+  red: ["레드", "red"],
+  green: ["그린", "green"],
+  moss: ["mos", "모스", "moss"],
+  brown: ["브라운", "brn", "brown"],
+  tan: ["탄", "tan", "베이지"],
+  blue: ["연청", "중청", "blue"],
+};
