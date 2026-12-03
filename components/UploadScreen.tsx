@@ -24,8 +24,9 @@ export const GUIDE: Record<Category, string[]> = {
   shoes: ["옆", "위", "밑창", "뒤꿈치 안쪽", "택", "하자 부위"],
 };
 
-export function UploadScreen({ category, setCategory, photos, addPhotos, removePhoto, mode, setMode, onStart, error }: {
+export function UploadScreen({ category, setCategory, name, setName, photos, addPhotos, removePhoto, mode, setMode, onStart, error }: {
   category: Category; setCategory: (c: Category) => void;
+  name: string; setName: (s: string) => void; // 상품명 (선택): 식별·웹 시세 검색어에 쓴다
   photos: Photo[]; addPhotos: (files: File[], slot?: string) => void; removePhoto: (id: string) => void;
   mode: Mode; setMode: (m: Mode) => void; onStart: () => void; error: string;
 }) {
@@ -55,6 +56,14 @@ export function UploadScreen({ category, setCategory, photos, addPhotos, removeP
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="flex flex-col gap-sm">
+        <label htmlFor="product-name" className="text-label-md font-bold text-on-surface-muted">상품명 <span className="text-on-surface-variant">(선택)</span></label>
+        <input id="product-name" type="text" value={name} maxLength={60} onChange={(e) => setName(e.target.value)}
+          placeholder="예: 리바이스 501 90s USA / 러셀 애슬레틱 하프집업"
+          className="min-h-[48px] px-md rounded-md bg-white/60 border border-white/80 text-body-md font-bold placeholder:text-on-surface-variant/70 focus:outline-none focus:ring-2 focus:ring-primary" />
+        <p className="text-label-sm font-bold text-on-surface-variant">모델명·LOT·연식을 알면 적어 주세요. 시세를 더 정확하게 찾아요</p>
       </section>
 
       <section className="flex flex-col gap-sm">

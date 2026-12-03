@@ -45,6 +45,7 @@ const responseSchema = {
     notes: { type: Type.ARRAY, items: { type: Type.STRING } },
     photoSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
     frontPhoto: { type: Type.INTEGER },
+    nameConflict: { type: Type.STRING },
     photoViews: { type: Type.ARRAY, items: { type: Type.STRING, enum: ["전체앞", "전체뒤", "전체옆", "부분", "택"] } },
   },
   required: ["item", "defects", "fadeTag", "unverified", "frontPhoto", "photoViews"],
@@ -56,7 +57,7 @@ const TYPE_KO: Record<string, string> = { top: "상의", bottom: "하의(바지�
 
 export async function inspectPhotos(
   photos: PhotoInput[],
-  opts: { category?: string } = {},
+  opts: { category?: string; name?: string } = {},
 ): Promise<{ result: InspectResult; ms: number; tokens?: number; model: string }> {
   if (photos.length === 0) throw new Error("사진이 없어요");
   const use = photos.slice(0, MAX_PHOTOS);
@@ -64,6 +65,8 @@ export async function inspectPhotos(
   const parts = [
     { text: INSPECT_PROMPT },
     ...(chosen ? [{ text: `사용자가 고른 옷 종류: ${chosen}. item.type은 "${opts.category}"로 적고, 그 종류의 확인 부위 기준을 따른다.` }] : []),
+    // 판매자가 적은 상품명: 식별(brand·line·era)에 우선 반영하되, 택 사진과 다르면 nameConflict에 짧게 적는다. 하자·등급 판정에는 쓰지 않는다
+    ...(opts.name ? [{ text: `판매자가 적은 상품명: "${opts.name}". 브랜드·모델·연식 식별에 우선 반영한다. 단 "급처·정품·희귀" 같은 홍보 문구는 무시한다. 택·라벨 사진에서 브랜드나 LOT가 이와 확실히 다르게 보이면 nameConflict에 "택에는 20517로 보여요"처럼 짧게 적고, 아니면 빈 문자열로 둔다. 하자와 등급은 상품명과 상관없이 사진만 보고 판정한다.` }] : []),
     ...use.flatMap((p, i) => [{ text: `사진 ${i + 1}${p.slot ? ` (사용자가 '${p.slot}' 칸에 올린 사진)` : ""}` }, { inlineData: { data: p.data, mimeType: p.mimeType } }]),
   ];
 

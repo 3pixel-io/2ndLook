@@ -32,6 +32,7 @@ export const InspectResultZ = z.object({
   notes: z.array(z.string()).default([]),
   photoSuggestions: z.array(z.string()).default([]),
   frontPhoto: z.number().int().nullable().optional(), // 옷 전체 앞모습이 가장 잘 보이는 사진 번호 (1부터)
+  nameConflict: z.string().default(""),                 // 판매자 상품명과 택이 다를 때 한 줄
   photoViews: z.array(z.string()).default([]),        // 사진마다 무엇을 찍었는지: 전체앞 / 전체뒤 / 전체옆 / 부분 / 택
 });
 

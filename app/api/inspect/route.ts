@@ -27,7 +27,9 @@ export async function POST(req: Request) {
 
     const web = form.get("web") !== "off";
     const category = String(form.get("category") ?? "auto");
-    const result = await runInspection(photos, { web, category });
+    // 상품명(선택): 줄바꿈·따옴표를 빼고 60자까지만
+    const name = String(form.get("name") ?? "").replace(/[\r\n"`]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
+    const result = await runInspection(photos, { web, category, name });
     if (!result.ok) return Response.json({ error: "옷·신발·가방의 상태 검수만 도와드려요" }, { status: 422 });
     return Response.json(result);
   } catch (e) {

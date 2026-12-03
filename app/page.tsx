@@ -18,6 +18,7 @@ async function shrink(file: Blob, max = 1600): Promise<Blob> {
 export default function Home() {
   const [step, setStep] = useState<"upload" | "progress" | "check" | "report">("upload");
   const [category, setCategory] = useState<Category>("auto");
+  const [productName, setProductName] = useState(""); // 상품명 (선택)
   const [mode, setMode] = useState<Mode>("sell");
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [data, setData] = useState<any>(null);
@@ -46,12 +47,13 @@ export default function Home() {
         ...d,
         sources: { ...d.sources, web: w.web },
         price: d.checked ? d.price : w.price ?? d.price, // 체크로 확정한 뒤면 아래 confirm이 다시 계산
+        priceInput: w.priceInput ?? d.priceInput, // 12-03: 팔 때 가격도 웹 시세 기준 → 체크리스트 확정 때 이 입력을 쓴다
         original: d.original && { ...d.original, price: w.price ?? d.original.price },
         warnings: [...d.warnings, ...(w.price?.warnings ?? []).filter((x: string) => !d.warnings.includes(x))],
       }));
-      // 체크리스트로 이미 확정했다면, 웹 시세를 넣어 확정 결과를 다시 계산 (위 price는 확정 전 입력 기준이라)
+      // 체크리스트로 이미 확정했다면, 웹 시세 입력으로 확정 결과를 다시 계산 (위 price는 확정 전 등급 기준이라)
       const cur = latest.current;
-      if (cur?.checked && w.web?.median) confirm(cur.checked, w.web.median, cur);
+      if (cur?.checked && w.priceInput) confirm(cur.checked, undefined, { ...cur, priceInput: w.priceInput, sources: { ...cur.sources, web: w.web } });
     } catch { /* 웹 시세 없이도 결과는 그대로 */ } finally { setWebLoading(false); }
   }
 
@@ -82,6 +84,7 @@ export default function Home() {
     const fd = new FormData();
     list.forEach((p, i) => { fd.append("photos", p.file, `photo_${i + 1}.jpg`); fd.append("slots", p.slot ?? ""); }); // 칸 이름도 같은 순서로
     fd.append("category", category);
+    if (productName.trim()) fd.append("name", productName.trim());
     const res = await fetch("/api/inspect", { method: "POST", body: fd });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error ?? "검수 중 오류가 났어요");
@@ -131,7 +134,7 @@ export default function Home() {
       </nav>}
       <div className={step === "report" ? "hidden" : "max-w-[430px] lg:max-w-[1120px] mx-auto px-lg lg:px-2xl lg:pt-xl"}>
         {step === "upload" && (
-          <UploadScreen category={category} setCategory={setCategory} photos={photos} addPhotos={addPhotos} removePhoto={removePhoto}
+          <UploadScreen category={category} setCategory={setCategory} name={productName} setName={setProductName} photos={photos} addPhotos={addPhotos} removePhoto={removePhoto}
             mode={mode} setMode={setMode} onStart={start} error={error} />
         )}
         {step === "progress" && <ProgressScreen photos={photos} done={!!data} />}

@@ -1,66 +1,100 @@
-// 호출 B: 구글 검색 그라운딩으로 공개 시세 찾기 (항상 호출, 실거래가 있으면 화면에서 나중에 덧붙임)
-// 모델이 적어 준 가격은 검색 출처와 맞춰 본 뒤에만 쓴다 (lib/tools/webVerify.ts)
+// 호출 B: 웹 시세 (항상 호출, 실거래가 있으면 화면에서 나중에 덧붙임)
+// 12-03 2단계 방식: 한 번에 "검색 + JSON"을 시키면 검색을 건너뛰는 일이 많아서 나눈다
+//   ① 검색: 구글 검색을 켜고 판매글을 글로 나열만 하게 한다 (형식 요구 없음 → 실제로 검색할 가능성이 큼)
+//   ② 정리: 검색은 끄고 ①의 답 + 구글 출처 목록을 JSON으로 정리. 판매글마다 출처 번호를 붙여 링크는 구글 출처에서 가져온다
+// 약관(Google Cloud 서비스 약관 20(k)): 결과는 질문한 사용자 화면에만, 저장·캐시·클릭 추적 금지
 import { gemini, isRetryable, sleep } from "./client";
-import { median as mid, verifyWebItems, type GroundingChunk } from "../tools/webVerify";
+import { attachSources, median as mid, type GroundingChunk } from "../tools/webVerify";
+import { cleanName } from "../tools/searchQuery";
 
 export interface WebPrice { price: number; type: "real" | "ask"; platform: string; url?: string; date?: string | null } // date: 판매완료일 또는 등록일 (YYYY-MM-DD)
 
-const MODEL_TEXT = () => process.env.GEMINI_MODEL_TEXT || "gemini-3.5-flash-lite";
+const MODEL_TEXT = () => process.env.GEMINI_MODEL_TEXT || "gemini-3.5-flash";
+const EXTRACT_MS = 10000; // ② 정리 단계에 남겨 둘 시간
 
-export async function webPrice(q: { brand: string; line: string; color?: string; type?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 10000)): Promise<{ items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean } | null> {
-  const query = [q.brand, q.line, q.color, "중고"].filter(Boolean).join(" ");
-  // 검색이 실제로 일어나게: 먼저 검색하라고 하고, 출력 형식은 마지막에만 제한한다 ("JSON만 출력"이 맨 앞이면 검색을 건너뛰는 경우가 있었음)
-  const prompt = `구글 검색으로 "${query} 판매" "${query} 가격"을 검색해서, 검색 결과에서 찾은 페이지만 근거로 쓴다. 기억으로 답하지 않는다.
-"${query}" 의 국내 중고 시세를 번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 공개 페이지에서 찾아라.
-판매완료(sold)는 type "real", 판매 중은 type "ask"로 구분한다. 가격은 원화 정수(해외는 1달러=1400원으로 환산).
-date는 판매완료일(real) 또는 등록일(ask)을 "YYYY-MM-DD"로 적는다. 페이지에서 날짜를 확인할 수 없으면 null로 두고 지어내지 않는다. 최근 1년 안의 것을 우선한다. url은 검색 결과에서 실제로 본 상품 페이지 주소만 적고, 같은 상품을 두 번 적지 않는다. 다른 모델·다른 품목(예: 같은 브랜드 다른 옷)은 넣지 않는다.
-검색을 마친 뒤, 답의 마지막에 아래 형식의 JSON 배열을 \`\`\`json 코드 블록으로 붙인다 (최대 8개, 찾지 못하면 []):
-[{"price": 98000, "type": "real", "platform": "번개장터", "url": "https://...", "date": "2026-10-23"}]`;
+const withTimeout = <T>(p: Promise<T>, ms: number, label: string) =>
+  new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`TIMEOUT ${label} ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
 
-  const t0 = Date.now();
-  const call = async () => {
-    // 생각 수준은 기본으로 두고(낮추면 검색을 건너뛰는 경우가 있었음), WEB_THINKING_LEVEL을 지정했을 때만 바꾼다
-    let fast = !!process.env.WEB_THINKING_LEVEL && process.env.WEB_THINKING_LEVEL !== "off";
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        // 구글 문서 권장: 검색 그라운딩은 온도 1.0
-        const config: any = { tools: [{ googleSearch: {} }], temperature: 1.0 };
-        if (fast) config.thinkingConfig = { thinkingLevel: process.env.WEB_THINKING_LEVEL };
-        const res = await gemini().models.generateContent({
-          model: MODEL_TEXT(),
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          config,
-        });
-        // 코드 블록 안의 JSON을 먼저, 없으면 [{ … }] 모양을 찾는다 (본문의 [1] 같은 인용 표시는 건너뜀)
-        const text = res.text ?? "";
-        const m = text.match(/```json\s*(\[[\s\S]*?\])\s*```/)?.slice(1) ?? text.match(/\[\s*\{[\s\S]*\}\s*\]|\[\s*\]/);
-        let arr: WebPrice[] = [];
-        try { arr = m ? JSON.parse(m[0]) : []; } catch { console.warn("[web] JSON 읽기 실패"); }
-        const clean = arr
-          .filter((x) => Number.isFinite(x.price) && x.price > 1000 && x.price < 10_000_000)
-          .map((x) => ({ ...x, type: x.type === "real" ? "real" as const : "ask" as const,
-            date: typeof x.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && !Number.isNaN(Date.parse(x.date)) && Date.parse(x.date) <= Date.now() ? x.date : null }));
-        // 검색 출처와 맞춰 보기: 실제로 검색에서 본 사이트의 가격만 남긴다
-        const gm = (res as any).candidates?.[0]?.groundingMetadata ?? {};
-        const chunks = (gm.groundingChunks ?? []) as GroundingChunk[];
-        const queries = (gm.webSearchQueries ?? []) as string[];
-        const searched = chunks.length > 0 || queries.length > 0 || !!gm.searchEntryPoint;
-        console.log(`[web] 검색 정보: ${Object.keys(gm).join(",") || "없음"} · 검색어 ${queries.length}개 · 출처 ${chunks.length}개`);
-        const v = verifyWebItems(clean, chunks, searched);
-        console.log(`[web] ${MODEL_TEXT()} 응답 ${Date.now() - t0}ms, JSON ${m ? "있음" : "없음"}, 검색 출처 ${chunks?.length ?? 0}개(사이트 ${v.siteList.join(",") || "없음"}), 가격 ${v.items.length}/${arr.length}건${v.loose ? " (느슨한 검증)" : ""}${v.unmatched.length ? ` · 출처 불일치: ${v.unmatched.join(",")}` : ""}`);
-        return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: v.sources, dropped: arr.length - v.items.length, loose: v.loose };
-      } catch (e) {
-        console.warn(`[web] ${MODEL_TEXT()} 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)}`);
-        if (fast && /thinking/i.test(String((e as any)?.message))) { fast = false; continue; } // 이 모델이 설정을 모르면 빼고 다시
-        if (isRetryable(e)) { await sleep(2000); continue; }
-        return null;
-      }
+/** ① 검색: 판매글을 글로 나열 */
+async function searchStep(query: string, ms: number) {
+  const prompt = `구글 검색으로 "${query}" 판매글을 찾아라. 번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 중고 거래 페이지를 우선한다.
+판매완료(sold) 글도 함께 찾는다 (예: eBay sold, 번개장터·후루츠 판매완료). 여러 플랫폼을 검색해서 가능하면 8개 이상 찾는다.
+찾은 판매글마다 한 줄씩 적는다: 플랫폼 / 가격 / 판매완료 또는 판매 중 / 날짜(페이지에 보이면) / 상품명.
+검색 결과에서 본 것만 적고 기억으로 쓰지 않는다. 다른 모델이나 다른 품목은 빼고, 최대 12개. 못 찾으면 "없음"이라고만 적는다.`;
+  let thinking = process.env.WEB_THINKING_LEVEL ?? "low"; // 검색 단계는 빠르게
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const config: any = { tools: [{ googleSearch: {} }], temperature: 1.0 };
+      if (thinking && thinking !== "off") config.thinkingConfig = { thinkingLevel: thinking };
+      const res: any = await withTimeout(gemini().models.generateContent({ model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }], config }), ms, "검색");
+      const gm = res.candidates?.[0]?.groundingMetadata ?? {};
+      return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], queries: (gm.webSearchQueries ?? []) as string[] };
+    } catch (e) {
+      const msg = String((e as any)?.message ?? e);
+      if (thinking !== "off" && /thinking/i.test(msg)) { thinking = "off"; continue; } // 이 모델이 생각 설정을 모르면 빼고 다시
+      if (isRetryable(e) && !/TIMEOUT/.test(msg)) { await sleep(2000); continue; }
+      throw e;
     }
-    return null;
-  };
+  }
+  throw new Error("검색 단계 실패");
+}
 
-  // 시간이 넘으면 웹 시세 없이 진행
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((r) => { timer = setTimeout(() => { console.warn(`[web] ${timeoutMs}ms 안에 응답 없음 → 웹 시세 없이 진행`); r(null); }, timeoutMs); });
-  return Promise.race([call(), timeout]).finally(() => clearTimeout(timer)); // 응답이 오면 타이머를 꺼서 잘못된 '응답 없음' 기록을 막는다
+/** ② 정리: 검색 없이 JSON으로 (출처 번호 포함) */
+async function extractStep(text: string, chunks: GroundingChunk[], ms: number) {
+  const list = chunks.map((c, i) => `[${i}] ${c.web?.title ?? ""}`).join("\n") || "(출처 목록 없음)";
+  const prompt = `아래 '검색 답변'에 나온 판매글만 JSON 배열로 정리한다. 답변에 없는 판매글은 만들지 않는다.
+- price: 원화 정수 (달러는 1달러=1400원, 엔은 100엔=900원으로 환산)
+- type: 판매완료면 "real", 판매 중이면 "ask"
+- platform: 번개장터, 후루츠패밀리, 당근, 크림, eBay 등
+- date: 답변에 날짜가 있으면 "YYYY-MM-DD", 없으면 null
+- source: 그 판매글이 나온 '출처 목록'의 번호. 확실하지 않으면 null
+
+검색 답변:
+${text.slice(0, 6000)}
+
+출처 목록:
+${list}`;
+  const schema = {
+    type: "ARRAY",
+    items: {
+      type: "OBJECT",
+      properties: {
+        price: { type: "NUMBER" }, type: { type: "STRING", enum: ["real", "ask"] }, platform: { type: "STRING" },
+        date: { type: "STRING", nullable: true }, source: { type: "INTEGER", nullable: true },
+      },
+      required: ["price", "type", "platform"],
+    },
+  };
+  // 정리는 형식만 맞추는 일이라 생각을 짧게 (12-03: 기본값이면 9초 → low로 단축). 모델이 설정을 모르면 빼고 다시
+  const call = (thinking: boolean) => withTimeout(gemini().models.generateContent({
+    model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: { responseMimeType: "application/json", responseSchema: schema, temperature: 0, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } as any,
+  }), ms, "정리");
+  let res: any;
+  try { res = await call(true); } catch (e) { if (/thinking/i.test(String((e as any)?.message ?? e))) res = await call(false); else throw e; }
+  try { return JSON.parse(res.text ?? "[]") as any[]; } catch { return []; }
+}
+
+export async function webPrice(q: { brand: string; line: string; color?: string; type?: string; name?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 20000)): Promise<{ items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean } | null> {
+  // 판매자가 상품명을 적었으면 그걸 검색어 중심으로 (브랜드가 빠져 있으면 앞에 붙임)
+  const named = q.name ? cleanName(q.name) : "";
+  const withBrand = named && q.brand && !named.toLowerCase().includes(q.brand.toLowerCase().split(" ")[0]) ? `${q.brand} ${named}` : named;
+  const query = (withBrand || [q.brand, q.line, q.color].filter(Boolean).join(" ")) + " 중고";
+  const t0 = Date.now();
+  try {
+    const s = await searchStep(query, Math.max(5000, timeoutMs - EXTRACT_MS));
+    const t1 = Date.now();
+    console.log(`[web] ① 검색 "${query}" ${t1 - t0}ms · 검색어 ${s.queries.length}개 · 출처 ${s.chunks.length}개 · 답변 ${s.text.length}자`);
+    if (/^\s*없음\s*$/.test(s.text) || !s.text.trim()) return { items: [], median: null, sources: s.chunks.length, dropped: 0, loose: false };
+    const raw = await extractStep(s.text, s.chunks, Math.max(3000, timeoutMs - (t1 - t0)));
+    const v = attachSources(raw, s.chunks);
+    console.log(`[web] ② 정리 ${Date.now() - t1}ms · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : " (출처 확인)"}`);
+    return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: s.chunks.length, dropped: v.dropped, loose: v.loose };
+  } catch (e) {
+    console.warn(`[web] 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)} → 웹 시세 없이 진행`);
+    return null;
+  }
 }

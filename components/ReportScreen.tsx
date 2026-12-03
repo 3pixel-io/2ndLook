@@ -9,6 +9,7 @@ import {
 import { Gauge, won } from "./ui";
 import { ItemCard, CONDITION, spriteKindOf } from "./ItemCard";
 import { CheckList } from "./CheckList";
+import { lowestAsk } from "../lib/tools/lowestPrice";
 import type { Mode, Photo } from "./UploadScreen";
 
 const TYPE_KO: Record<string, string> = { top: "상의", bottom: "하의", outer: "아우터", bag: "가방", shoes: "신발", other: "기타" };
@@ -55,12 +56,14 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
   const sell = mode === "sell";
   const webItems = sources.web?.items ?? [];
   const trend = useTrend(webItems);
+  // 살 때: 지금 살 수 있는 최저가 (판매 중 + 구글 출처 링크 있는 판매글만, lib/tools/lowestPrice.ts)
+  const low = useMemo(() => lowestAsk(webItems, price.sell?.value), [webItems, price.sell?.value]);
   const sizeLabel = String(item.size ?? "").replace(/사이즈$/, "").trim();
   // 웹 시세 분포 계산 (점 위치는 가격 순서대로, 겹치면 위아래로 비켜 놓음)
   const dist = useMemo(() => {
     const ps = webItems.map((w: any) => w.price).filter((x: number) => x > 0);
     if (!ps.length) return null;
-    const ours = sell ? price.sell?.value : price.buy?.max;
+    const ours = sell ? price.sell?.value : low?.best.price;
     const all = [...ps, ...(ours ? [ours] : []), ...(sell && price.sell ? [price.sell.low, price.sell.high] : [])];
     const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo);
     const X = (v: number) => 12 + ((v - lo) / span) * 456;
@@ -72,9 +75,10 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
     const sorted = [...ps].sort((a, b) => a - b), webMedian = sorted[sorted.length >> 1];
     const real = webItems.filter((w: any) => w.type === "real").length;
     const ratio = ours ? Math.round(((webMedian - ours) / ours) * 100) : 0;
-    const summary = ours ? (ratio >= 0 ? `웹 중앙값이 추천가보다 ${ratio}% 높아요` : `웹 중앙값이 추천가보다 ${-ratio}% 낮아요`) : `판매완료 ${real}건`;
+    const what = sell ? "추천가" : "최저가";
+    const summary = ours ? (ratio >= 0 ? `웹 중앙값이 ${what}보다 ${ratio}% 높아요` : `웹 중앙값이 ${what}보다 ${-ratio}% 낮아요`) : `판매완료 ${real}건`;
     return { lo, hi, dots, ours: ours ? X(ours) : null, band: sell && price.sell ? [X(price.sell.low), X(price.sell.high)] : null, webMedian, summary };
-  }, [webItems, sell, price]);
+  }, [webItems, sell, price, low]);
   const accent = sell ? "text-chip-active" : "text-on-grade-c";
   const disclosureLines: string[] = String(texts.disclosure ?? "").split("\n").filter(Boolean);
 
@@ -152,12 +156,16 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
 
                 <div className="flex items-start justify-between gap-md">
                   <div className="flex flex-col gap-xs">
-                    <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "적정 매수가 (최대)"}</span>
-                    <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? won(price.sell?.value) : won(price.buy?.max)}</p>
+                    <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "지금 살 수 있는 최저가"}</span>
+                    {sell || !low
+                      ? <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? won(price.sell?.value) : "-"}</p>
+                      : <a href={low.best.url} target="_blank" rel="noreferrer" className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent} underline decoration-2 underline-offset-4`}>
+                          {won(low.best.price)} <span className="text-title-md align-middle">{low.best.platform}</span>
+                        </a>}
                     <p className="text-body-md font-bold text-on-surface-variant tabular-nums">
-                      {sell ? (price.sell ? `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}` : "")
-                        : price.buy ? "웹 시세 기준 · 이 가격 이하로 사야 마진이 남아요"
-                        : webLoading ? "웹 시세를 찾는 중이에요. 도착하면 매입가가 나와요" : "웹 시세가 없어 매입가를 내지 않아요"}
+                      {sell ? (price.sell ? `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}` : webLoading ? "웹 시세를 찾는 중이에요 (20~40초)" : "웹에서 시세를 찾지 못했어요")
+                        : low ? [low.vsMedian != null && low.vsMedian < 0 ? `웹 중앙값 ${won(low.median)}보다 ${-low.vsMedian}% 싸요` : `웹 중앙값 ${won(low.median)}`, low.verdict ? `내 등급 적정가 기준 ${low.verdict}` : ""].filter(Boolean).join(" · ")
+                        : webLoading ? "웹 시세를 찾는 중이에요" : "지금 판매 중인 글을 찾지 못했어요"}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-sm shrink-0">
@@ -166,15 +174,20 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                       <Gauge score={score?.score ?? 1} />
                     </div>
                     <div className="flex items-center gap-xs">
-                      {sources.real.count > 0 && <span className="px-xs py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3 h-3" aria-hidden />실거래</span>}
-                      {webItems.length > 0 && <span className="px-xs py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3 h-3" aria-hidden />호가</span>}
+                      {webItems.some((w: any) => w.type === "real") && <span className="px-xs py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3 h-3" aria-hidden />판매완료</span>}
+                      {webItems.some((w: any) => w.type !== "real") && <span className="px-xs py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3 h-3" aria-hidden />호가</span>}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-xs pt-sm border-t border-outline-variant/50">
-                  {(sell ? price.sell?.formula : price.buy?.formula) && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· {sell ? price.sell?.formula : price.buy?.formula}</p>}
-                  {score?.reasons.map((r: string) => <p key={r} className="text-label-sm font-bold text-on-surface-variant">· {r}</p>)}
+                  {sell && price.sell?.formula && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· {price.sell.formula}</p>}
+                  {!sell && low && (<>
+                    {low.next.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· 다음으로 싼 판매글: {low.next.map((x, i) => <a key={i} href={x.url} target="_blank" rel="noreferrer" className="underline mr-sm">{x.platform} {won(x.price)}</a>)}</p>}
+                    {low.suspicious && <p className="text-label-sm font-bold text-on-grade-c">· 웹 중앙값의 절반도 안 돼요. 다른 모델이거나 상태가 크게 다를 수 있어요</p>}
+                    <p className="text-label-sm font-bold text-on-surface-variant">· 판매글의 상태는 세컨룩이 검수한 게 아니에요. 사진과 설명을 꼭 확인하세요</p>
+                  </>)}
+                  {price.sell && score?.reasons.map((r: string) => <p key={r} className="text-label-sm font-bold text-on-surface-variant">· {r}</p>)}
                   {score?.hint && <p className="text-label-sm font-bold text-on-info">→ {score.hint}</p>}
                   {!sell && texts.negotiation?.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant">· 협상 포인트: {texts.negotiation.join(", ")}</p>}
                 </div>
@@ -193,7 +206,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                         {dist.dots.map((d, i) => <circle key={i} cx={d.x} cy={44 + d.dy} r="6" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="2" />)}
                         {dist.ours != null && (<>
                           <line x1={dist.ours} y1="22" x2={dist.ours} y2="62" stroke={sell ? "#2B4CC9" : "#B42318"} strokeWidth="3" strokeLinecap="round" />
-                          <text x={dist.ours} y="15" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최대 매입"} {won(sell ? price.sell?.value : price.buy?.max)}</text>
+                          <text x={dist.ours} y="15" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최저가"} {won(sell ? price.sell?.value : low?.best.price)}</text>
                         </>)}
                         <text x="0" y="80" fontSize="11" fontWeight="700" fill="#5B6270">{won(dist.lo)}</text>
                         <text x="480" y="80" fontSize="11" fontWeight="700" fill="#5B6270" textAnchor="end">{won(dist.hi)}</text>

@@ -75,3 +75,36 @@ export function median(ps: number[]): number | null {
   if (!s.length) return null;
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 }
+
+// ---------- 2단계 방식(12-03): ① 검색 답변 → ② 정리 단계가 각 판매글에 '출처 번호'를 붙인다 ----------
+export interface Extracted { price: number; type?: string; platform?: string; date?: string | null; source?: number | null }
+
+const okDate = (d: unknown) =>
+  typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && Date.parse(d) <= Date.now() ? d : null;
+
+/** 정리 결과에 구글 출처 링크를 붙인다. 출처 번호가 맞는 것만 '확인됨', 하나도 없으면 알려진 플랫폼만 '출처 미확인'으로 남긴다 */
+export function attachSources(list: Extracted[], chunks: GroundingChunk[]) {
+  const valid = list.filter((x) => Number.isFinite(x.price) && x.price > 1000 && x.price < 10_000_000);
+  const toItem = (x: Extracted, url?: string): WebItem => ({
+    price: Math.round(x.price), type: x.type === "real" ? "real" : "ask",
+    platform: (x.platform ?? "").trim() || "웹", url, date: okDate(x.date),
+  });
+  const hasSrc = (x: Extracted) => x.source != null && x.source >= 0 && x.source < chunks.length;
+  const sourced = valid.filter(hasSrc).map((x) => toItem(x, chunks[x.source!].web?.uri)); // 링크는 모델이 쓴 주소가 아니라 구글이 준 출처 링크
+  // 출처 번호는 못 붙였어도 그 플랫폼이 검색 출처 사이트에 있으면 가격 계산에는 넣는다 (링크는 걸지 않음: 다른 글로 이동하는 링크 방지)
+  const sites = groundedSites(chunks);
+  const siteOnly = valid.filter((x) => !hasSrc(x)).filter((x) => { const k = platformKey(x.platform) ?? itemKey({ platform: x.platform }); return k != null && sites.has(k); }).map((x) => toItem(x));
+  let loose = false;
+  let items = [...sourced, ...siteOnly];
+  if (!items.length) {
+    items = valid.filter((x) => platformKey(x.platform) != null).map((x) => toItem(x));
+    loose = items.length > 0;
+  }
+  const seen = new Set<string>();
+  items = items.filter((x) => { const k = `${x.platform}|${x.price}|${x.url ?? ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  if (items.length >= 4) {
+    const mid = [...items].map((x) => x.price).sort((a, b) => a - b)[items.length >> 1];
+    items = items.filter((x) => x.price >= mid / 3 && x.price <= mid * 3);
+  }
+  return { items, loose, dropped: list.length - items.length };
+}

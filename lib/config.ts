@@ -27,6 +27,13 @@ export const CATEGORY_MARGIN: Record<string, number> = {
 };
 export const DEFAULT_MARGIN = 0.45;
 
+/** 팔 때 = 웹 시세 기준 (12-03): 판매완료가 이만큼 있으면 판매완료 중앙값, 아니면 판매 중 가격 × 호가 보정 */
+export const WEB_SELL = {
+  MIN_SOLD: 3,          // 판매완료 3건 이상이면 판매완료 중앙값을 쓴다
+  ASK_DISCOUNT: 0.9,    // 호가 보정 (가정값: 판매 중 가격은 실제 팔리는 가격보다 높게 올라오는 경향). 화면에 그대로 보여준다
+  ENOUGH: 5,            // 웹 가격 5건 이상이면 '건수 충분'
+};
+
 /** 살 때 신뢰도 게이지 보정 (12-03): 게이지가 낮을수록 보수적 판매가를 더 낮춰 덜 주고 산다 */
 export const BUY_GAUGE_DISCOUNT: Record<number, number> = { 5: 0, 4: 0, 3: 0.05, 2: 0.1, 1: 0.1 };
 

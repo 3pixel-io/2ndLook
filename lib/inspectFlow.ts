@@ -1,19 +1,18 @@
 // 오케스트레이션 (메인 에이전트 역할): 검수 → 등급 → 시세 → 가격 → 문구 → 점검
 import { inspectPhotos, type PhotoInput } from "./gemini/inspect";
-import { webPrice } from "./gemini/webPrice";
 import { gradeRule } from "./tools/gradeRule";
 import { priceLookup, normalizeLine } from "./tools/priceLookup";
 import { normalizeEra } from "./tools/era";
 import { frontPhotoOf } from "./tools/frontPhoto";
-import { priceCalc, type PriceInput } from "./tools/priceCalc";
+import { priceCalc, webPriceInput, type PriceInput } from "./tools/priceCalc";
 import { disclosureText, negotiationPoints } from "./tools/texts";
 import { loadTrades } from "./data/loadTrades";
 import type { FadeTag } from "./types";
 
-export async function runInspection(photos: PhotoInput[], opts: { web?: boolean; category?: string } = {}) {
+export async function runInspection(photos: PhotoInput[], opts: { web?: boolean; category?: string; name?: string } = {}) {
   const t0 = Date.now();
   const category = opts.category && opts.category !== "auto" ? opts.category : undefined;
-  const [insp, trades] = await Promise.all([inspectPhotos(photos, { category }), loadTrades()]);
+  const [insp, trades] = await Promise.all([inspectPhotos(photos, { category, name: opts.name }), loadTrades()]);
   const r = insp.result;
   if (r.item.type === "not_garment") return { ok: false as const, reason: "not_garment" };
   if (category) r.item.type = category as typeof r.item.type; // 사용자가 고른 종류가 우선
@@ -36,36 +35,21 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
 
   const real = priceLookup(trades, { brand: r.item.brand, line: r.item.line, color: r.item.color });
 
-  // 웹 시세는 항상 찾는다 (12-03 결정: 추세 차트·가격 교차 확인용)
-  // - 실거래 중앙값이 있으면: 가격은 실거래로 바로 내고, 웹은 화면에서 /api/web-price로 따로 불러와 덧붙인다 (기다리지 않음)
-  // - 실거래가 아예 없으면: 웹이 유일한 근거라 여기서 기다린다
+  // 12-03 결정: 팔 때·살 때 가격 모두 '웹 시세' 기준. 내 장부(실거래)는 가격 계산에 쓰지 않고 참고로만 보여준다
+  // 웹 시세는 20~40초 걸려서 리포트를 먼저 보여주고, 화면이 /api/web-price로 따로 불러와 가격을 채운다
   const needWeb = opts.web !== false;
-  const deferWeb = needWeb && real.median != null;
-  const t1 = Date.now();
-  const web = needWeb && !deferWeb ? await webPrice({ brand: r.item.brand, line: r.item.line, color: r.item.color }) : null;
-  const webMs = Date.now() - t1;
-  console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${!needWeb ? "건너뜀" : deferWeb ? "나중에(화면에서)" : `${webMs}ms, ${web?.items?.length ?? 0}건`} · 실거래 ${real.count}건(${real.level})`);
+  const webMs = 0;
+  console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${needWeb ? "나중에(화면에서)" : "건너뜀"} · 장부 참고 ${real.count}건(${real.level})`);
 
-  const useReal = real.median != null;
-  const priceInput: PriceInput = {
-    median: useReal ? real.median : web?.median ?? null,
-    baseSource: useReal ? "real" : "ask",
-    realCount: real.count,
-    gradeRange: grade.range,
-    category: real.category,
-    webMedian: useReal ? web?.median ?? null : null,
-    level: real.level,
-    lotMissed: real.lotMissed,
-    unverified: r.unverified,
-  };
+  // 웹 시세가 오기 전의 빈 입력 (가격 없음). 도착하면 webPriceInput으로 다시 만든다
+  const priceInput: PriceInput = webPriceInput([], { verified: false, gradeRange: grade.range, category: real.category, unverified: r.unverified });
   const price = priceCalc(priceInput);
 
-  // 점검: 규칙과 맞지 않는 부분은 warnings로
-  const warnings = [...price.warnings];
-  if (real.level === "brand") warnings.push("같은 모델 거래가 없어 같은 브랜드 거래로 계산했어요");
-  if (real.lotMissed && real.level === "line") warnings.push("같은 LOT 거래가 없어 같은 기본 모델 거래로 계산했어요");
+  // 점검: 규칙과 맞지 않는 부분은 warnings로 (가격 경고는 웹 시세가 도착한 뒤에 붙는다)
+  const warnings: string[] = [];
   if (r.item.confidence < 0.5) warnings.push("옷 식별이 불확실해요. 택 사진을 추가하면 정확해져요");
-  if (!useReal && web && web.items.length > 0 && web.items.length < 3) warnings.push(`출처가 확인된 웹 시세가 ${web.items.length}건뿐이라 가격이 흔들릴 수 있어요`);
+  if (opts.name && r.nameConflict?.trim()) warnings.push(`적어 주신 상품명과 사진이 달라 보여요: ${r.nameConflict.trim()}`);
+  const web = null as null | { median: number | null; items: unknown[]; sources: number; dropped: number; loose: boolean };
 
   return {
     ok: true as const,
@@ -80,7 +64,7 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
     },
     texts: { disclosure: disclosureText(grade.value, r.defects, fade, r.unverified), negotiation: negotiationPoints(r.defects) },
     // 웹 시세가 도착하면 /api/web-price가 이 입력으로 가격·게이지를 다시 계산한다
-    webPending: deferWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, priceInput } : null,
+    webPending: needWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, name: opts.name, priceInput } : null,
     priceInput, // 체크리스트 확정(/api/confirm) 때 다시 계산하는 입력
     meta: { model: insp.model, inspectMs: insp.ms, webMs, totalMs: Date.now() - t0, tokens: insp.tokens },
     warnings,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { siteKey, platformKey, verifyWebItems } from "../lib/tools/webVerify";
+import { siteKey, platformKey, verifyWebItems, attachSources } from "../lib/tools/webVerify";
 
 const item = (price: number, platform: string, url?: string) => ({ price, type: "ask" as const, platform, url, date: null });
 
@@ -29,5 +29,28 @@ describe("webVerify: 웹 시세 출처 검증", () => {
     const list = [50000, 50000, 55000, 60000, 65000, 5000, 400000].map((p, i) => item(p, "번개장터", `https://m.bunjang.co.kr/p/${p === 50000 ? 1 : i}`));
     const r = verifyWebItems(list, chunks);
     expect(r.items.map((x) => x.price).sort((a, b) => a - b)).toEqual([50000, 55000, 60000, 65000]);
+  });
+});
+
+describe("attachSources: 2단계 정리 결과에 구글 출처 링크 붙이기", () => {
+  const chunks = [{ web: { uri: "https://vertexaisearch.cloud.google.com/r/a", title: "bunjang.co.kr" } }, { web: { uri: "https://vertexaisearch.cloud.google.com/r/b", title: "ebay.com" } }];
+  it("출처 번호가 맞으면 구글 출처 링크, 틀리면 링크 없이(사이트가 출처에 있을 때만)", () => {
+    const r = attachSources([{ price: 50000, type: "ask", platform: "번개장터", source: 0 }, { price: 60000, type: "real", platform: "eBay", source: 9 }, { price: 70000, type: "ask", platform: "개인 블로그", source: 9 }], chunks);
+    expect(r.items).toEqual([
+      { price: 50000, type: "ask", platform: "번개장터", url: "https://vertexaisearch.cloud.google.com/r/a", date: null },
+      { price: 60000, type: "real", platform: "eBay", url: undefined, date: null },
+    ]);
+    expect(r.loose).toBe(false);
+  });
+  it("출처 번호가 하나도 없으면 알려진 플랫폼만 링크 없이 '출처 미확인'", () => {
+    const r = attachSources([{ price: 50000, platform: "후루츠패밀리", source: null }, { price: 70000, platform: "개인 블로그" }], []);
+    expect(r.items.map((x) => x.price)).toEqual([50000]);
+    expect(r.items[0].url).toBeUndefined();
+    expect(r.loose).toBe(true);
+  });
+  it("출처 번호가 없어도 플랫폼이 검색 출처 사이트에 있으면 링크 없이 계산에 넣는다", () => {
+    const r = attachSources([{ price: 50000, platform: "번개장터", source: 0 }, { price: 52000, platform: "번개장터", source: null }, { price: 60000, platform: "크림", source: null }], chunks);
+    expect(r.items.map((x) => [x.price, x.url ?? null])).toEqual([[50000, "https://vertexaisearch.cloud.google.com/r/a"], [52000, null]]);
+    expect(r.loose).toBe(false);
   });
 });

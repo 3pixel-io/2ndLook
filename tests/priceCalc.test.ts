@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceCalc, confidenceOf, confidenceScore, arrivalPrice } from "../lib/tools/priceCalc";
+import { priceCalc, confidenceOf, confidenceScore, arrivalPrice, webPriceInput } from "../lib/tools/priceCalc";
 
 describe("priceCalc: PRD 8장 리포트 예시", () => {
   // 그 외 카테고리 기준 (배수 B 0.85)
@@ -116,3 +116,32 @@ describe("priceCalc: 살 때 = 지금 시세 기준 + 게이지 보정 (12-03)",
     expect(r.buy!.conservative).toBeLessThan(82000);
   });
 });
+
+describe("팔 때 = 웹 시세 기준 (12-03)", () => {
+  const ask = (price: number) => ({ price, type: "ask" as const });
+  const sold = (price: number) => ({ price, type: "real" as const });
+  it("판매완료 3건 이상이면 판매완료 중앙값 × 등급 배수", () => {
+    const input = webPriceInput([sold(80000), sold(90000), sold(100000), ask(150000)], { verified: true, gradeRange: ["B"], category: null });
+    expect(input.baseSource).toBe("web-sold");
+    const r = priceCalc(input);
+    expect(r.sell?.value).toBe(77000); // 90,000 × 0.85 = 76,500 → 77,000
+    expect(r.sell?.formula).toContain("웹 판매완료 3건 중앙값");
+    expect(r.score.parts.match).toBe(2);
+  });
+  it("판매완료가 부족하면 판매 중 중앙값 × 호가 보정 0.9", () => {
+    const input = webPriceInput([ask(100000), ask(110000), ask(120000), ask(130000), ask(140000)], { verified: true, gradeRange: ["A"], category: null });
+    expect(input.baseSource).toBe("web-ask");
+    const r = priceCalc(input);
+    expect(r.sell?.value).toBe(108000); // 120,000 × 0.9 × A 1.0
+    expect(r.warnings.some((x) => x.includes("판매 중 가격을 10% 낮춰"))).toBe(true);
+    expect(r.score.parts.match).toBe(1);
+  });
+  it("웹 시세가 없으면 가격을 내지 않는다", () => {
+    expect(priceCalc(webPriceInput([], { verified: false, gradeRange: ["A"], category: null })).sell).toBeNull();
+  });
+  it("출처가 확인되지 않으면 게이지 ④칸이 빠진다", () => {
+    const r = priceCalc(webPriceInput([ask(100000), ask(110000), ask(120000)], { verified: false, gradeRange: ["A"], category: null }));
+    expect(r.score.parts.webAgree).toBe(0);
+  });
+});
+
