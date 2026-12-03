@@ -72,6 +72,8 @@ export async function inspectPhotos(
 
   const t0 = Date.now();
   let lastErr: unknown;
+  // 생각 수준: INSPECT_THINKING_LEVEL(low 등)을 지정하면 빨라진다. 정확도가 떨어지는지 eval로 비교한 뒤 정한다. 모델이 모르면 빼고 다시
+  let thinking = process.env.INSPECT_THINKING_LEVEL || "";
   for (const model of MODELS_INSPECT) {
     // 모델마다: 붐빔(503)·할당량(429)이면 2초, 5초 기다렸다 최대 3번. 응답이 40초 넘게 없으면 다음 모델로
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -81,7 +83,7 @@ export async function inspectPhotos(
         const res = await withTimeout(gemini().models.generateContent({
           model,
           contents: [{ role: "user", parts }],
-          config: { responseMimeType: "application/json", responseSchema, temperature: TEMPERATURE, seed: 42 },
+          config: { responseMimeType: "application/json", responseSchema, temperature: TEMPERATURE, seed: 42, ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}) } as any,
         }), CALL_TIMEOUT_MS);
         const parsed = InspectResultZ.parse(JSON.parse(res.text ?? ""));
         parsed.defects = parsed.defects.filter((d) => d.photo >= 1 && d.photo <= use.length); // 범위 밖 사진 번호 버림
@@ -90,6 +92,7 @@ export async function inspectPhotos(
       } catch (e) {
         lastErr = e;
         console.warn(`[inspect] ${model} #${attempt + 1} 실패 ${Date.now() - ts}ms: ${String((e as any)?.message ?? e).slice(0, 150)}`);
+        if (thinking && /thinking/i.test(String((e as any)?.message))) { thinking = ""; continue; } // 생각 설정을 모르는 모델: 빼고 다시
         if (String((e as any)?.message).startsWith("TIMEOUT")) break;                // 너무 느림: 다음 모델로
         if (/\b404\b|NOT_FOUND/.test(String((e as any)?.message))) break;          // 이 프로젝트에서 못 쓰는 모델: 다음 모델로
         if (isRetryable(e)) { await sleep([2000, 5000, 0][attempt]); continue; }   // 붐빔: 기다렸다 재시도
