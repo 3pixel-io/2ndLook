@@ -34,3 +34,13 @@ data/external/
 gcp-key.json
 *-key.json
 service-account*.json
+
+# 키 파일
+gcp-key.json
+*-key.json
+service-account*.json
+
+# 키 파일
+gcp-key.json
+*-key.json
+service-account*.json

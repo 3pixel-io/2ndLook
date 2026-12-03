@@ -20,6 +20,12 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean 
   const NOT_CONDITION = /사이즈|실측|치수|택|라벨|태그|소재|혼용|연도|년식|생산/;
   const infoOnly = r.unverified.filter((u) => NOT_CONDITION.test(u));
   r.unverified = r.unverified.filter((u) => !NOT_CONDITION.test(u));
+  // 옷 종류에 없는 부위는 빼기 (예: 청바지의 '안감')
+  const NOT_FOR_TYPE: Record<string, RegExp> = { bottom: /안감|겨드랑|목/, top: /가랑이|크로치|밑창/, shoes: /안감|가랑이|겨드랑/ };
+  const bad = NOT_FOR_TYPE[r.item.type];
+  if (bad) r.unverified = r.unverified.filter((u) => !bad.test(u));
+  // 미확인 부위는 사진 추가 제안으로도 안내 (A안: 등급은 범위로, 사진을 추가하면 확정)
+  for (const u of r.unverified) r.photoSuggestions = [...(r.photoSuggestions ?? []), `${u} 사진을 추가하면 등급이 확정돼요`];
   if (infoOnly.length) r.photoSuggestions = [...(r.photoSuggestions ?? []), ...infoOnly.map((u) => `${u} 사진을 추가하면 판매글이 더 정확해져요`)];
   const grade = gradeRule(r.defects, r.unverified, fade);
 

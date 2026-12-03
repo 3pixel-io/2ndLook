@@ -79,6 +79,7 @@ export default function Home() {
           <h3>하자 {data.defects.length}</h3>
           <ul>{data.defects.map((d: any, i: number) => <li key={i}>사진 {d.photo} · {d.area} · {d.kind} · <b>{d.severity}</b> — {d.note}</li>)}</ul>
           {data.unverified.length > 0 && <p>미확인: {data.unverified.join(", ")}</p>}
+          {data.photoSuggestions?.length > 0 && <ul style={{ color: "#2B4CC9" }}>{data.photoSuggestions.map((p: string, i: number) => <li key={i}>📷 {p}</li>)}</ul>}
 
           <h3>하자 고지 문구</h3>
           <pre style={{ whiteSpace: "pre-wrap", background: "#F3F4F6", color: "#1A1D23", padding: 12, borderRadius: 8 }}>{data.texts.disclosure}</pre>
