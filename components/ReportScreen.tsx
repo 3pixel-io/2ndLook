@@ -87,7 +87,8 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
     setCopied(true); setTimeout(() => setCopied(false), 1800);
   };
   const share = async () => {
-    const text = `[2ndLook 검수] ${item.brand} ${item.line} · 등급 ${grade.range.join("~")} · 적정 판매가 ${won(price.sell?.value)}\n\n${texts.disclosure}`;
+    // 공유에는 웹 시세에서 나온 가격·링크를 넣지 않는다 (구글 검색 결과는 질문한 사용자 화면에만: Google Cloud 서비스 약관 20(k))
+    const text = `[2ndLook 검수] ${item.brand} ${item.line} · 등급 ${grade.range.join("~")}\n\n${texts.disclosure}`;
     try {
       if (navigator.share) await navigator.share({ title: "2ndLook 검수 리포트", text });
       else { await navigator.clipboard.writeText(text); setShared(true); setTimeout(() => setShared(false), 1800); }
@@ -387,6 +388,14 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
               )}
               {!webLoading && (sources.web?.items?.length ?? 0) === 0 && (
                 <p className="pt-sm border-t border-outline-variant/60 text-body-sm font-bold text-on-surface-variant">{data.webPending ? "웹에서 찾은 가격이 없어요" : "실거래가 충분해 웹 시세는 찾지 않았어요"}</p>
+              )}
+              {/* 구글 검색 추천: 검색 결과를 쓸 때 함께 보여줘야 하는 위젯 (구글이 준 HTML 그대로, 다른 화면과 섞이지 않게 iframe에 격리) */}
+              {sources.web?.entry && (
+                <div className="pt-sm border-t border-outline-variant/60 flex flex-col gap-xs">
+                  <span className="text-label-sm font-bold text-on-surface-variant">이 시세를 찾은 구글 검색</span>
+                  <iframe title="Google 검색 추천" srcDoc={`<base target="_blank">${sources.web.entry}`} sandbox="allow-popups allow-popups-to-escape-sandbox"
+                    className="w-full h-[64px] border-0 rounded-[8px] bg-transparent" scrolling="no" />
+                </div>
               )}
             </article>
           </div>

@@ -31,7 +31,8 @@ async function searchStep(query: string, ms: number) {
       if (thinking && thinking !== "off") config.thinkingConfig = { thinkingLevel: thinking };
       const res: any = await withTimeout(gemini().models.generateContent({ model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }], config }), ms, "검색");
       const gm = res.candidates?.[0]?.groundingMetadata ?? {};
-      return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], queries: (gm.webSearchQueries ?? []) as string[] };
+      // entry = 구글 검색 추천(Search Suggestions) HTML. 약관상 검색 결과와 함께 그대로 보여줘야 한다
+      return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], queries: (gm.webSearchQueries ?? []) as string[], entry: (gm.searchEntryPoint?.renderedContent ?? null) as string | null };
     } catch (e) {
       const msg = String((e as any)?.message ?? e);
       if (thinking !== "off" && /thinking/i.test(msg)) { thinking = "off"; continue; } // 이 모델이 생각 설정을 모르면 빼고 다시
@@ -78,7 +79,7 @@ ${list}`;
   try { return JSON.parse(res.text ?? "[]") as any[]; } catch { return []; }
 }
 
-export async function webPrice(q: { brand: string; line: string; color?: string; type?: string; name?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 20000)): Promise<{ items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean } | null> {
+export async function webPrice(q: { brand: string; line: string; color?: string; type?: string; name?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 20000)): Promise<{ items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean; entry: string | null } | null> {
   // 판매자가 상품명을 적었으면 그걸 검색어 중심으로 (브랜드가 빠져 있으면 앞에 붙임)
   const named = q.name ? cleanName(q.name) : "";
   const withBrand = named && q.brand && !named.toLowerCase().includes(q.brand.toLowerCase().split(" ")[0]) ? `${q.brand} ${named}` : named;
@@ -88,11 +89,11 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
     const s = await searchStep(query, Math.max(5000, timeoutMs - EXTRACT_MS));
     const t1 = Date.now();
     console.log(`[web] ① 검색 "${query}" ${t1 - t0}ms · 검색어 ${s.queries.length}개 · 출처 ${s.chunks.length}개 · 답변 ${s.text.length}자`);
-    if (/^\s*없음\s*$/.test(s.text) || !s.text.trim()) return { items: [], median: null, sources: s.chunks.length, dropped: 0, loose: false };
+    if (/^\s*없음\s*$/.test(s.text) || !s.text.trim()) return { items: [], median: null, sources: s.chunks.length, dropped: 0, loose: false, entry: s.entry };
     const raw = await extractStep(s.text, s.chunks, Math.max(3000, timeoutMs - (t1 - t0)));
     const v = attachSources(raw, s.chunks);
     console.log(`[web] ② 정리 ${Date.now() - t1}ms · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : " (출처 확인)"}`);
-    return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: s.chunks.length, dropped: v.dropped, loose: v.loose };
+    return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: s.chunks.length, dropped: v.dropped, loose: v.loose, entry: s.entry };
   } catch (e) {
     console.warn(`[web] 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)} → 웹 시세 없이 진행`);
     return null;

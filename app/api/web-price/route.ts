@@ -18,7 +18,7 @@ export async function POST(req: Request) {
       ? webPriceInput(web.items, { verified: !web.loose && web.items.length > 0, gradeRange: base.gradeRange, category: base.category, unverified: base.unverified })
       : null;
     const price = priceInput ? priceCalc(priceInput) : null;
-    return Response.json({ web: web ? { median: web.median, items: web.items, sources: web.sources, dropped: web.dropped, loose: web.loose } : null, price, priceInput, webMs: Date.now() - t0 });
+    return Response.json({ web: web ? { median: web.median, items: web.items, sources: web.sources, dropped: web.dropped, loose: web.loose, entry: web.entry } : null, price, priceInput, webMs: Date.now() - t0 });
   } catch (e) {
     console.error("[web-price]", String(e).slice(0, 200));
     return Response.json({ web: null, price: null, priceInput: null, webMs: 0 });
