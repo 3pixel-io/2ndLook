@@ -20,7 +20,7 @@ const responseSchema = {
       type: Type.OBJECT,
       properties: {
         type: { type: Type.STRING, enum: [...ITEM_TYPES] },
-        brand: { type: Type.STRING }, line: { type: Type.STRING }, era: { type: Type.STRING },
+        brand: { type: Type.STRING }, line: { type: Type.STRING }, era: { type: Type.STRING }, eraBasis: { type: Type.STRING },
         madeIn: { type: Type.STRING }, color: { type: Type.STRING }, size: { type: Type.STRING },
         confidence: { type: Type.NUMBER },
       },
@@ -44,20 +44,27 @@ const responseSchema = {
     unverified: { type: Type.ARRAY, items: { type: Type.STRING } },
     notes: { type: Type.ARRAY, items: { type: Type.STRING } },
     photoSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+    frontPhoto: { type: Type.INTEGER },
+    photoViews: { type: Type.ARRAY, items: { type: Type.STRING, enum: ["전체앞", "전체뒤", "전체옆", "부분", "택"] } },
   },
-  required: ["item", "defects", "fadeTag", "unverified"],
+  required: ["item", "defects", "fadeTag", "unverified", "frontPhoto", "photoViews"],
 };
 
-export interface PhotoInput { data: string; mimeType: string } // data = base64
+export interface PhotoInput { data: string; mimeType: string; slot?: string } // data = base64, slot = 사용자가 올린 가이드 칸
+
+const TYPE_KO: Record<string, string> = { top: "상의", bottom: "하의(바지·청바지)", outer: "아우터", bag: "가방", shoes: "신발" };
 
 export async function inspectPhotos(
   photos: PhotoInput[],
+  opts: { category?: string } = {},
 ): Promise<{ result: InspectResult; ms: number; tokens?: number; model: string }> {
   if (photos.length === 0) throw new Error("사진이 없어요");
   const use = photos.slice(0, MAX_PHOTOS);
+  const chosen = opts.category && TYPE_KO[opts.category];
   const parts = [
     { text: INSPECT_PROMPT },
-    ...use.flatMap((p, i) => [{ text: `사진 ${i + 1}` }, { inlineData: { data: p.data, mimeType: p.mimeType } }]),
+    ...(chosen ? [{ text: `사용자가 고른 옷 종류: ${chosen}. item.type은 "${opts.category}"로 적고, 그 종류의 확인 부위 기준을 따른다.` }] : []),
+    ...use.flatMap((p, i) => [{ text: `사진 ${i + 1}${p.slot ? ` (사용자가 '${p.slot}' 칸에 올린 사진)` : ""}` }, { inlineData: { data: p.data, mimeType: p.mimeType } }]),
   ];
 
   const t0 = Date.now();

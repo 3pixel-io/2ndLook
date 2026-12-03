@@ -1,8 +1,12 @@
 "use client";
-// 최소 화면 (작동 확인용). 12-03에 Stitch 디자인으로 교체.
-import { useState } from "react";
+// 2ndLook 메인: 업로드 → 진행 → 리포트 (Stitch 디자인 1차 구현, 12-03)
+import { useEffect, useRef, useState } from "react";
+import { UploadScreen, GUIDE, MAX_PHOTOS, type Category, type Mode, type Photo } from "@/components/UploadScreen";
+import { CheckScreen } from "@/components/CheckScreen";
+import { ProgressScreen } from "@/components/ProgressScreen";
+import { ReportScreen } from "@/components/ReportScreen";
 
-async function shrink(file: File, max = 1600): Promise<Blob> {
+async function shrink(file: Blob, max = 1600): Promise<Blob> {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
@@ -12,14 +16,27 @@ async function shrink(file: File, max = 1600): Promise<Blob> {
 }
 
 export default function Home() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<"upload" | "progress" | "check" | "report">("upload");
+  const [category, setCategory] = useState<Category>("auto");
+  const [mode, setMode] = useState<Mode>("sell");
+  const [photos, setPhotos] = useState<Photo[]>([]);
   const [data, setData] = useState<any>(null);
-  const [err, setErr] = useState("");
-  const [view, setView] = useState<"sell" | "buy">("sell");
+  const [error, setError] = useState("");
   const [webLoading, setWebLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const latest = useRef<any>(null); // 웹 시세가 늦게 도착했을 때 최신 결과(체크 여부)를 보기 위해
+  useEffect(() => { latest.current = data; }, [data]);
 
-  // 검수 결과를 먼저 보여 주고, 웹 시세는 뒤에서 불러와 덧붙인다
+  async function addPhotos(files: File[], slot?: string) {
+    const shrunk = await Promise.all(files.map(async (f) => ({ id: crypto.randomUUID(), file: await shrink(f), url: URL.createObjectURL(f), slot })));
+    setPhotos((ps) => {
+      const rest = slot ? ps.filter((p) => p.slot !== slot) : ps; // 같은 칸이면 교체
+      return [...rest, ...shrunk].slice(0, MAX_PHOTOS);
+    });
+  }
+  const removePhoto = (id: string) => setPhotos((ps) => ps.filter((p) => p.id !== id));
+
   async function loadWeb(pending: any) {
     setWebLoading(true);
     try {
@@ -28,70 +45,108 @@ export default function Home() {
       setData((d: any) => d && ({
         ...d,
         sources: { ...d.sources, web: w.web },
-        warnings: [...d.warnings, ...(w.warnings ?? [])],
-        meta: { ...d.meta, webMs: w.webMs },
+        price: d.checked ? d.price : w.price ?? d.price, // 체크로 확정한 뒤면 아래 confirm이 다시 계산
+        original: d.original && { ...d.original, price: w.price ?? d.original.price },
+        warnings: [...d.warnings, ...(w.price?.warnings ?? []).filter((x: string) => !d.warnings.includes(x))],
       }));
+      // 체크리스트로 이미 확정했다면, 웹 시세를 넣어 확정 결과를 다시 계산 (위 price는 확정 전 입력 기준이라)
+      const cur = latest.current;
+      if (cur?.checked && w.web?.median) confirm(cur.checked, w.web.median, cur);
     } catch { /* 웹 시세 없이도 결과는 그대로 */ } finally { setWebLoading(false); }
   }
 
-  async function submit() {
-    setBusy(true); setErr(""); setData(null);
+  // 미확인 부위를 체크리스트로 답해서 등급 확정 (모델 호출 없이 바로 다시 계산)
+  async function confirm(answers: Record<string, string>, webMedian?: number, cur: any = latest.current): Promise<boolean> {
+    if (!cur) return false;
+    const base = cur.original ?? { defects: cur.defects, unverified: cur.unverified, grade: cur.grade, price: cur.price, texts: cur.texts, warnings: cur.warnings };
+    setConfirming(true);
     try {
-      const fd = new FormData();
-      for (const f of files.slice(0, 10)) fd.append("photos", await shrink(f), f.name);
-      const res = await fetch("/api/inspect", { method: "POST", body: fd });
-      const json = await res.json();
-      if (!res.ok) setErr(json.error ?? "오류"); else { setData(json); if (json.webPending) loadWeb(json.webPending); }
-    } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+      const res = await fetch("/api/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defects: base.defects, unverified: base.unverified, fadeTag: cur.fadeTag, answers, priceInput: cur.priceInput, webMedian: webMedian ?? cur.sources?.web?.median ?? null }),
+      });
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.error ?? "등급 확정 중 오류가 났어요");
+      // 가격 계산에서 나온 경고만 새것으로 바꾸고, 나머지(식별·LOT 안내 등)는 유지
+      const keep = (base.warnings as string[]).filter((w) => !(base.price.warnings as string[]).includes(w));
+      setData((d: any) => d && ({ ...d, original: base, checked: answers, lastAnswers: answers, grade: r.grade, price: r.price, defects: r.defects, unverified: r.unverified, texts: r.texts, warnings: [...keep, ...r.warnings] }));
+      return true;
+    } catch (e: any) { setError(e.message ?? String(e)); return false; } finally { setConfirming(false); }
+  }
+  // 체크 취소: 사진 검수 결과로 되돌리기
+  function resetCheck() {
+    setData((d: any) => d?.original ? ({ ...d, ...d.original, original: undefined, checked: undefined }) : d);
   }
 
-  const won = (n?: number | null) => (n == null ? "-" : `${n.toLocaleString("ko-KR")}원`);
+  async function inspect(list: Photo[]) {
+    const fd = new FormData();
+    list.forEach((p, i) => { fd.append("photos", p.file, `photo_${i + 1}.jpg`); fd.append("slots", p.slot ?? ""); }); // 칸 이름도 같은 순서로
+    fd.append("category", category);
+    const res = await fetch("/api/inspect", { method: "POST", body: fd });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error ?? "검수 중 오류가 났어요");
+    return json;
+  }
+
+  // 부위별 가이드 사진(하자 부위·택 칸 제외)이 모두 있으면 이미 다 찍은 것 → 체크리스트를 띄우지 않는다
+  const NOT_PART = /하자 부위|택/;
+  const allPartsShot = (list: Photo[]) => GUIDE[category].filter((g) => !NOT_PART.test(g)).every((g) => list.some((p) => p.slot === g));
+  const needCheck = (json: any, list: Photo[]) => json.unverified?.length > 0 && !allPartsShot(list);
+
+  async function start() {
+    setError(""); setStep("progress"); setData(null);
+    try {
+      const json = await inspect(photos);
+      setData(json); setStep(needCheck(json, photos) ? "check" : "report"); // 미확인이 있으면 리포트 전에 체크리스트
+      if (json.webPending) loadWeb(json.webPending);
+    } catch (e: any) { setError(e.message ?? String(e)); setStep("upload"); }
+  }
+
+  // 미확인 부위 사진을 추가해서 다시 검수
+  async function addAndReinspect(file: File) {
+    setAdding(true);
+    try {
+      const p: Photo = { id: crypto.randomUUID(), file: await shrink(file), url: URL.createObjectURL(file), slot: "추가" };
+      const list = [...photos.slice(0, MAX_PHOTOS - 1), p];
+      setPhotos(list);
+      const json = await inspect(list);
+      setData(json);
+      // 체크리스트 화면에서 사진을 추가했으면: 아직 미확인이 남았을 때만 체크리스트에 머문다
+      setStep((s) => (s === "check" && json.unverified?.length > 0 ? "check" : "report"));
+      if (json.webPending) loadWeb(json.webPending);
+    } catch (e: any) { setError(e.message ?? String(e)); } finally { setAdding(false); }
+  }
 
   return (
-    <main style={{ maxWidth: 720, margin: "0 auto", padding: 16, fontFamily: "system-ui" }}>
-      <h1 style={{ fontSize: 24, fontWeight: 700 }}>2ndLook · 검수 테스트</h1>
-      <p>사진 6장 권장, 최대 10장</p>
-      <input type="file" accept="image/*" multiple onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-      <p>{files.length}장 선택</p>
-      <button disabled={!files.length || busy} onClick={submit} style={{ padding: "12px 20px", background: "#2B4CC9", color: "#fff", borderRadius: 12, border: 0 }}>
-        {busy ? "검수 중… (20초 안팎)" : "검수 시작하기"}
-      </button>
-      {err && <p style={{ color: "#B42318" }}>{err}</p>}
-
-      {data && (
-        <section style={{ marginTop: 24, display: "grid", gap: 12 }}>
-          <div style={{ fontSize: 40, fontWeight: 800 }}>
-            {data.grade.range.join("~")} {data.fadeTag && <span style={{ fontSize: 16, padding: "2px 8px", background: "#EEF0F3", color: "#4A5361", borderRadius: 8 }}>{data.fadeTag}</span>}
-          </div>
-          <div>{data.grade.reason} · 신뢰도 {data.price.confidence}</div>
-          <div>{data.item.brand} {data.item.line} · {data.item.color} · {data.item.era} {data.item.size}</div>
-
-          <div>
-            <button onClick={() => setView("sell")} disabled={view === "sell"}>팔 때</button>{" "}
-            <button onClick={() => setView("buy")} disabled={view === "buy"}>살 때</button>
-          </div>
-          {view === "sell" ? (
-            <div><b style={{ fontSize: 28 }}>{won(data.price.sell?.value)}</b> (범위 {won(data.price.sell?.low)} ~ {won(data.price.sell?.high)})<br /><small>{data.price.sell?.formula}</small></div>
-          ) : (
-            <div><b style={{ fontSize: 28 }}>최대 {won(data.price.buy?.max)}</b><br /><small>{data.price.buy?.formula}</small><br />협상 포인트: {data.texts.negotiation.join(", ") || "없음"}</div>
-          )}
-
-          <h3>하자 {data.defects.length}</h3>
-          <ul>{data.defects.map((d: any, i: number) => <li key={i}>사진 {d.photo} · {d.area} · {d.kind} · <b>{d.severity}</b> — {d.note}</li>)}</ul>
-          {data.unverified.length > 0 && <p>미확인: {data.unverified.join(", ")}</p>}
-          {data.photoSuggestions?.length > 0 && <ul style={{ color: "#2B4CC9" }}>{data.photoSuggestions.map((p: string, i: number) => <li key={i}>📷 {p}</li>)}</ul>}
-
-          <h3>하자 고지 문구</h3>
-          <pre style={{ whiteSpace: "pre-wrap", background: "#F3F4F6", color: "#1A1D23", padding: 12, borderRadius: 8 }}>{data.texts.disclosure}</pre>
-
-          <h3>근거</h3>
-          <p>실거래 {data.sources.real.count}건 ({data.sources.real.level}{data.sources.real.colorMatched ? ", 같은 색상" : ""}) · 웹 {webLoading ? "찾는 중…" : `${data.sources.web?.items?.length ?? 0}건`}</p>
-          {data.sources.web?.items?.length > 0 && <ul>{data.sources.web.items.map((w: any, i: number) => <li key={i}>{w.platform} · {w.type === "real" ? "판매완료" : "판매 중"} · {won(w.price)}</li>)}</ul>}
-          <ul>{data.sources.real.samples.map((s: any, i: number) => <li key={i}>{s.date} {s.name} {won(s.price)}</li>)}</ul>
-          {data.warnings.map((w: string, i: number) => <p key={i} style={{ color: "#8A5A00" }}>⚠ {w}</p>)}
-          <small>모델 {data.meta.model} · 검수 {(data.meta.inspectMs / 1000).toFixed(1)}초 · 웹 {(data.meta.webMs / 1000).toFixed(1)}초 · 전체 {(data.meta.totalMs / 1000).toFixed(1)}초</small>
-          <details><summary>원본 JSON</summary><pre style={{ fontSize: 12 }}>{JSON.stringify(data, null, 2)}</pre></details>
-        </section>
+    <main className="min-h-screen bg-gradient-to-br from-primary/15 via-primary-soft to-info-bg">
+      {/* 넓은 화면(웹)용 상단 바 (리포트는 자체 상단 바를 쓴다) */}
+      {step !== "report" && <nav className="hidden lg:block border-b border-white/60 bg-white/30 backdrop-blur-lg">
+        <div className="max-w-[1120px] mx-auto px-2xl h-[64px] flex items-center justify-between">
+          <button onClick={() => setStep("upload")} className="flex items-center gap-sm">
+            <span className="w-8 h-8 rounded-[8px] bg-primary text-on-primary flex items-center justify-center text-label-md font-bold">2L</span>
+            <span className="text-title-md font-bold">2ndLook <span className="text-on-surface-variant">세컨룩</span></span>
+          </button>
+          <span className="text-label-md font-bold text-on-surface-variant">사진 한 번이면 끝나는 중고 의류 검수</span>
+        </div>
+      </nav>}
+      <div className={step === "report" ? "hidden" : "max-w-[430px] lg:max-w-[1120px] mx-auto px-lg lg:px-2xl lg:pt-xl"}>
+        {step === "upload" && (
+          <UploadScreen category={category} setCategory={setCategory} photos={photos} addPhotos={addPhotos} removePhoto={removePhoto}
+            mode={mode} setMode={setMode} onStart={start} error={error} />
+        )}
+        {step === "progress" && <ProgressScreen photos={photos} done={!!data} />}
+        {step === "check" && data && (
+          <CheckScreen parts={data.original?.unverified ?? data.unverified} range={(data.original?.grade ?? data.grade).range} initial={data.lastAnswers}
+            photos={photos} confirming={confirming} adding={adding} error={error}
+            onConfirm={async (a) => { if (await confirm(a)) setStep("report"); }}
+            onSkip={() => { resetCheck(); setStep("report"); }}
+            onAddPhoto={addAndReinspect} />
+        )}
+      </div>
+      {step === "report" && data && (
+        <ReportScreen data={data} photos={photos} mode={mode} setMode={setMode} webLoading={webLoading}
+          onBack={() => setStep("upload")} onAddPhoto={addAndReinspect} adding={adding}
+          onRecheck={allPartsShot(photos) ? undefined : () => { resetCheck(); setStep("check"); }} />
       )}
     </main>
   );

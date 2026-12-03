@@ -29,7 +29,18 @@ export function isLvcName(s: string): boolean {
   const t = s.toLowerCase();
   if (/lvc|복각/.test(t)) return true;
   const lots = t.match(/(?<!\d)\d{5}(?!\d)/g) ?? [];
-  return lots.some((l) => !NON_LVC_LOTS.includes(l));
+  return lots.some((l) => !NON_LVC_LOTS.includes(l) && !l.startsWith("00")); // 00501 같은 일반 제품 코드는 LVC 아님
+}
+
+/**
+ * 화면·시세용 모델 번호 정리 (12-03 결정)
+ * - LVC 복각(또는 특수 모델)만 5자리 LOT 유지: "LVC 70646"
+ * - 그 외 리바이스 5자리 LOT은 뒤 3자리 기본 모델로: "20517" → "517", "00501" → "501"
+ */
+export function normalizeLine(brand: string, line: string): string {
+  if (!line || normBrand(brand) !== normBrand("Levi's")) return line;
+  if (isLvcName(line)) return /lvc/i.test(line) ? line : `LVC ${line}`.trim();
+  return line.replace(/(?<!\d)\d{2}(\d{3})(?!\d)/g, "$1").replace(/\s+/g, " ").trim();
 }
 
 export function median(xs: number[]): number | null {

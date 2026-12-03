@@ -17,13 +17,17 @@ export async function POST(req: Request) {
     if (files.some((f) => !f.type.startsWith("image/"))) return Response.json({ error: "이미지 파일만 올릴 수 있어요" }, { status: 400 });
 
     // 사진은 메모리에서만 쓰고 저장하지 않는다
-    const photos = await Promise.all(files.map(async (f) => ({
+    // 사용자가 사진을 올린 가이드 칸 이름(앞·뒤·가랑이 등). 사진과 같은 순서로 온다
+    const slots = form.getAll("slots").map((s) => String(s).replace(/[^\p{L}\p{N}·\s]/gu, "").slice(0, 12));
+    const photos = await Promise.all(files.map(async (f, i) => ({
       data: Buffer.from(await f.arrayBuffer()).toString("base64"),
       mimeType: f.type || "image/jpeg",
+      slot: slots[i] || undefined,
     })));
 
     const web = form.get("web") !== "off";
-    const result = await runInspection(photos, { web });
+    const category = String(form.get("category") ?? "auto");
+    const result = await runInspection(photos, { web, category });
     if (!result.ok) return Response.json({ error: "옷·신발·가방의 상태 검수만 도와드려요" }, { status: 422 });
     return Response.json(result);
   } catch (e) {

@@ -1,26 +1,133 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* 2ndLook 디자인 토큰 (Stitch 2ndlook_design_system.md 기준) */
+@theme {
+  --color-primary: #4E644D;
+  --color-on-primary: #FFFFFF;
+  --color-primary-soft: #EAF4E5;
+  --color-on-primary-soft: #213521;
+  --color-primary-ink: #374C36;
+  --color-surface: #FAFAF7;
+  --color-on-surface: #1A1D23;
+  --color-surface-container: #FFFFFF;
+  --color-on-surface-variant: #5B6270;
+  --color-surface-muted: #F2F3F5;
+  --color-on-surface-muted: #404754;
+  --color-outline: #D1D5DF;
+  --color-outline-variant: #E6E8EC;
+  --color-grade-s-bg: #E3F4EC;
+  --color-on-grade-s: #0F6B4A;
+  --color-grade-a-bg: #E4EEFA;
+  --color-on-grade-a: #1F5FAD;
+  --color-grade-b-bg: #FDF1D8;
+  --color-on-grade-b: #8A5A00;
+  --color-grade-c-bg: #FDE8E6;
+  --color-on-grade-c: #B42318;
+  --color-source-ask-bg: #F3E8FF;
+  --color-on-source-ask: #6D28D9;
+  --color-warning-bg: #FEF7E0;
+  --color-on-warning: #8A5A00;
+  --color-info-bg: #EEF4FC;
+  --color-on-info: #1F5FAD;
+  --color-chip-active: #2B4CC9;
+
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 20px;
+  --spacing-2xl: 24px;
+  --spacing-3xl: 32px;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  --font-sans: var(--font-noto), "Noto Sans KR", system-ui, sans-serif;
+
+  --text-display-lg: 34px;
+  --text-display-lg--line-height: 40px;
+  --text-display-lg--letter-spacing: -0.8px;
+  --text-headline-lg: 24px;
+  --text-headline-lg--line-height: 30px;
+  --text-headline-lg--letter-spacing: -0.6px;
+  --text-headline-md: 20px;
+  --text-headline-md--line-height: 26px;
+  --text-headline-md--letter-spacing: -0.5px;
+  --text-title-md: 16px;
+  --text-title-md--line-height: 22px;
+  --text-body-md: 15px;
+  --text-body-md--line-height: 22px;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 18px;
+  --text-label-lg: 15px;
+  --text-label-lg--line-height: 20px;
+  --text-label-md: 13px;
+  --text-label-md--line-height: 18px;
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 16px;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* 다크 모드 영향을 받지 않게 라이트로 고정 */
+:root { color-scheme: light; }
+html, body { background: var(--color-primary-soft); color: var(--color-on-surface); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* 글래스 카드 */
+.glass {
+  background: rgb(255 255 255 / 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgb(255 255 255 / 0.7);
+  box-shadow: 0 8px 32px rgba(26, 29, 35, 0.06);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* 금속 메달 등급 배지 (S·A 금 / B 은 / C 동 / B~C 은동) */
+.medal { position: relative; overflow: hidden; border: 1px solid; }
+.medal::after { content: ""; position: absolute; inset: 0 0 50% 0; background: linear-gradient(to bottom, rgb(255 255 255 / 0.55), transparent); pointer-events: none; }
+.medal-gold { background: linear-gradient(145deg, #FFF8DC 0%, #F4D078 38%, #D99B26 75%, #F7DE9C 100%); border-color: #FFEFA8; color: #422800;
+  box-shadow: inset 0 2px 2px rgba(255,255,255,.85), inset 0 -3px 5px rgba(138,90,0,.38), 0 8px 18px rgba(138,90,0,.28), 0 2px 4px rgba(26,29,35,.18); }
+.medal-silver { background: linear-gradient(145deg, #FFFFFF 0%, #E2E6EC 36%, #AEB6C4 74%, #ECEFF4 100%); border-color: #FFFFFF; color: #1E2430;
+  box-shadow: inset 0 2px 2px rgba(255,255,255,.95), inset 0 -3px 5px rgba(71,85,105,.35), 0 8px 18px rgba(71,85,105,.26), 0 2px 4px rgba(26,29,35,.16); }
+.medal-bronze { background: linear-gradient(145deg, #FCE4D6 0%, #DFA074 38%, #A96033 75%, #E8B48E 100%); border-color: #FFD7BE; color: #3B1C0A;
+  box-shadow: inset 0 2px 2px rgba(255,255,255,.8), inset 0 -3px 5px rgba(120,53,15,.4), 0 8px 18px rgba(120,53,15,.28), 0 2px 4px rgba(26,29,35,.18); }
+.medal-silver-bronze { background: linear-gradient(135deg, #FFFFFF 0%, #D4DAE3 35%, #DFA074 72%, #A96033 100%); border-color: #F8E7DC; color: #271C16;
+  box-shadow: inset 0 2px 2px rgba(255,255,255,.9), inset 0 -3px 5px rgba(120,53,15,.35), 0 8px 18px rgba(90,72,60,.26), 0 2px 4px rgba(26,29,35,.18); }
+.medal-emboss { text-shadow: 0 -1px 0 rgba(255,255,255,.92), 0 1px 1px rgba(255,255,255,.5), 0 2px 3px rgba(0,0,0,.18); }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
+.skeleton { background: linear-gradient(90deg, #EEF0F3 0px, #F8F9FA 80px, #EEF0F3 160px); background-size: 400px 100%; animation: shimmer 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* 속성 카드용 금속 배경 (Stitch 웹 리포트) */
+.metal { border-width: 1px; }
+.metal::after { content: ""; position: absolute; inset: 0 0 50% 0; background: linear-gradient(to bottom, rgb(255 255 255 / 0.55), transparent); pointer-events: none; }
+.metal-amber { background: linear-gradient(145deg, #FFF7E2 0%, #F5D592 38%, #DFAA48 76%, #F8DFAA 100%); border-color: #FFEBC2; color: #3E2600;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.9), inset 0 -2px 4px rgba(138,90,0,.25), 0 6px 16px rgba(138,90,0,.16); }
+.metal-blue { background: linear-gradient(145deg, #F2F7FF 0%, #BED7FA 38%, #7FAFE8 76%, #D7E8FD 100%); border-color: #E5F0FF; color: #102B54;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.9), inset 0 -2px 4px rgba(31,95,173,.24), 0 6px 16px rgba(31,95,173,.16); }
+.metal-violet { background: linear-gradient(145deg, #F8F3FF 0%, #DEC7FA 38%, #B28BE8 76%, #EADDFD 100%); border-color: #F3E8FF; color: #2E1459;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.9), inset 0 -2px 4px rgba(109,40,217,.24), 0 6px 16px rgba(109,40,217,.16); }
+.metal-text-emboss { text-shadow: 0 1px 0 rgba(255,255,255,.72), 0 2px 4px rgba(15,23,42,.14); }
+
+/* 아이템 카드: 전설(S) 테두리 반짝임 + 등장 애니메이션 */
+.rarity-legend { background: linear-gradient(120deg, #FFF8DC, #F4D078, #D99B26, #FDE8A8, #F4D078, #FFF8DC); background-size: 300% 300%;
+  border-color: #FFEFA8; color: #422800; animation: legend-shine 4s ease-in-out infinite; }
+@keyframes legend-shine { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+@keyframes item-pop { 0% { opacity: 0; transform: translateY(8px) scale(0.96); } 70% { opacity: 1; transform: scale(1.02); } 100% { transform: scale(1); } }
+.item-card-pop { animation: item-pop 0.5s cubic-bezier(0.2, 0, 0, 1) both; }
+@media (prefers-reduced-motion: reduce) { .item-card-pop, .rarity-legend { animation: none; } }
+.item-card-pop.medal::after { display: none; } /* 카드에서는 위쪽 광택이 사진을 가리지 않게 */
+
+/* 게임 아이템 슬롯 배경 (레트로 RPG 인벤토리: 밝은 양피지 + 스프라이트와 같은 44칸 격자) + 둥실 움직임 */
+.item-slot {
+  background:
+    linear-gradient(rgba(90,70,40,0.07) 1px, transparent 1px) 0 0 / calc(100% / 44) calc(100% / 44),
+    linear-gradient(90deg, rgba(90,70,40,0.07) 1px, transparent 1px) 0 0 / calc(100% / 44) calc(100% / 44),
+    radial-gradient(circle at 50% 45%, #FFFBF0 0%, #F3EAD5 60%, #E4D6B6 100%);
+  box-shadow: inset 0 0 0 3px #1B1F2A, inset 0 0 0 6px rgba(255,255,255,0.6), inset 0 0 30px rgba(120,90,40,0.25);
 }
+@keyframes item-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2%); } }
+.item-bob { animation: item-bob 2.4s steps(4, end) infinite; }
+@media (prefers-reduced-motion: reduce) { .item-bob { animation: none; } }

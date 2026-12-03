@@ -1,7 +1,7 @@
-// POST /api/web-price  { brand, line, color?, realMedian? }
-// 검수 결과를 먼저 보여 준 뒤, 화면이 따로 불러오는 웹 시세 (검수를 기다리게 하지 않음)
+// POST /api/web-price  { brand, line, color?, priceInput }
+// 검수 결과를 먼저 보여 준 뒤, 화면이 따로 불러오는 웹 시세. 도착하면 가격·신뢰도 게이지를 다시 계산해 돌려준다
 import { webPrice } from "@/lib/gemini/webPrice";
-import { CONFIDENCE } from "@/lib/config";
+import { priceCalc, type PriceInput } from "@/lib/tools/priceCalc";
 
 export const maxDuration = 60;
 
@@ -12,13 +12,12 @@ export async function POST(req: Request) {
     const t0 = Date.now();
     const web = await webPrice({ brand: String(q.brand), line: String(q.line), color: q.color ? String(q.color) : undefined },
       Number(process.env.WEB_PRICE_TIMEOUT_MS_DEFERRED ?? 45000));
-    const warnings: string[] = [];
-    const real = Number(q.realMedian);
-    if (web?.median && real > 0 && Math.abs(web.median - real) / real >= CONFIDENCE.WEB_DIFF_LOW)
-      warnings.push("실거래와 웹 시세 차이가 30% 이상이에요. 범위를 넓게 보세요");
-    return Response.json({ web: web ? { median: web.median, items: web.items } : null, webMs: Date.now() - t0, warnings });
+    // 웹 시세를 반영해 가격·게이지 다시 계산 (④ 웹 일치 칸)
+    const input = q.priceInput as PriceInput | undefined;
+    const price = input && web?.median ? priceCalc({ ...input, webMedian: web.median }) : null;
+    return Response.json({ web: web ? { median: web.median, items: web.items, sources: web.sources, dropped: web.dropped, loose: web.loose } : null, price, webMs: Date.now() - t0 });
   } catch (e) {
     console.error("[web-price]", String(e).slice(0, 200));
-    return Response.json({ web: null, webMs: 0, warnings: [] });
+    return Response.json({ web: null, price: null, webMs: 0 });
   }
 }

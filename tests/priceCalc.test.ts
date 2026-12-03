@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceCalc, confidenceOf, arrivalPrice } from "../lib/tools/priceCalc";
+import { priceCalc, confidenceOf, confidenceScore, arrivalPrice } from "../lib/tools/priceCalc";
 
 describe("priceCalc: PRD 8장 리포트 예시", () => {
   // 그 외 카테고리 기준 (배수 B 0.85)
@@ -7,7 +7,7 @@ describe("priceCalc: PRD 8장 리포트 예시", () => {
     median: 115000, baseSource: "real", realCount: 12, gradeRange: ["B"], category: "스트리트·스포츠",
   });
   it("판매 추천가 = 115,000 × 0.85 = 97,750 → 98,000", () => expect(out.sell?.value).toBe(98000));
-  it("최대 매입가 = 98,000 × (1 − 0.44) − 3,800 = 51,080 → 51,000", () => expect(out.buy?.max).toBe(51000));
+  it("살 때는 웹 시세 기준이라, 웹 시세가 없으면 매입가를 내지 않는다", () => expect(out.buy).toBeNull());
   it("실거래 12건 + 등급 확정 → 신뢰도 높음", () => expect(out.confidence).toBe("high"));
   it("계산식이 리포트에 그대로 쓸 수 있는 문장", () => expect(out.sell?.formula).toContain("실거래 12건 중앙값"));
 });
@@ -34,8 +34,8 @@ describe("priceCalc: 카테고리별 배수", () => {
 describe("confidenceOf (PRD 7.3)", () => {
   it("호가만 → 낮음", () => expect(confidenceOf({ median: 1, baseSource: "ask", realCount: 0, gradeRange: ["A"] })).toBe("low"));
   it("실거래 3건 → 보통", () => expect(confidenceOf({ median: 1, baseSource: "real", realCount: 3, gradeRange: ["A"] })).toBe("medium"));
-  it("실거래와 웹 30% 이상 차이 → 낮음", () =>
-    expect(confidenceOf({ median: 100000, baseSource: "real", realCount: 10, gradeRange: ["A"], webMedian: 140000 })).toBe("low"));
+  it("실거래와 웹 30% 이상 차이 → 한 칸 깎여 보통(3칸)", () =>
+    expect(confidenceOf({ median: 100000, baseSource: "real", realCount: 10, gradeRange: ["A"], webMedian: 140000 })).toBe("medium"));
 });
 
 describe("priceCalc: 시세 없음", () => {
@@ -69,7 +69,50 @@ describe("브랜드 평균 신뢰도", () => {
   it("같은 모델이 없어 브랜드 평균이면 신뢰도 low", () => {
     expect(confidenceOf({ median: 115000, baseSource: "real", realCount: 13, gradeRange: ["B"], level: "brand" })).toBe("low");
   });
-  it("같은 LOT 거래 없이 기본 모델로 계산하면 high가 되지 않는다", () => {
-    expect(confidenceOf({ median: 104000, baseSource: "real", realCount: 5, gradeRange: ["B"], level: "line", lotMissed: true })).toBe("medium");
+  it("같은 LOT 거래 없이 기본 모델로 계산하면 5칸이 되지 않는다", () => {
+    expect(confidenceScore({ median: 104000, baseSource: "real", realCount: 5, gradeRange: ["B"], level: "line", lotMissed: true }).score).toBe(4);
+  });
+});
+
+describe("신뢰도 게이지 5칸 (12-03 확정 표)", () => {
+  const base = { median: 150000, baseSource: "real" as const };
+  it("같은 LOT 6건 + 등급 확정 → 5칸", () =>
+    expect(confidenceScore({ ...base, realCount: 6, gradeRange: ["B"], level: "lot" }).score).toBe(5));
+  it("일반 501 실거래 8건 + B 확정 → 4칸", () =>
+    expect(confidenceScore({ ...base, realCount: 8, gradeRange: ["B"], level: "line" }).score).toBe(4));
+  it("646: 실거래 1건 + B 확정 + 웹과 30% 넘게 차이 → 2칸, 이유 2개", () => {
+    const s = confidenceScore({ ...base, realCount: 1, gradeRange: ["B"], level: "line", webMedian: 350000 });
+    expect(s.score).toBe(2);
+    expect(s.reasons).toEqual(["실거래 1건뿐이에요", "웹 호가와 30% 넘게 차이 나요"]);
+  });
+  it("646: 가랑이 미확인(B~C) → 1칸, 사진 추가 안내", () => {
+    const s = confidenceScore({ ...base, realCount: 1, gradeRange: ["B", "C"], level: "line", webMedian: 350000, unverified: ["가랑이"] });
+    expect(s.score).toBe(1);
+    expect(s.hint).toBe("가랑이 부위를 사진이나 체크리스트로 확인하면 한 칸 올라가요");
+  });
+  it("웹 호가만 → 2칸", () =>
+    expect(confidenceScore({ median: 100000, baseSource: "ask", realCount: 0, gradeRange: ["B"] }).score).toBe(2));
+  it("실거래 3건(0.5점)은 내림 → 3칸", () =>
+    expect(confidenceScore({ ...base, realCount: 3, gradeRange: ["B"], level: "line" }).score).toBe(3));
+  it("칸 수에 따라 범위 폭이 달라진다 (5칸 ±8%)", () => {
+    const r = priceCalc({ ...base, realCount: 6, gradeRange: ["A"], category: "스트리트·스포츠", level: "lot" });
+    expect(r.sell!.low).toBe(138000);   // 150,000 × 0.92
+    expect(r.sell!.high).toBe(162000);  // 150,000 × 1.08
+  });
+});
+
+describe("priceCalc: 살 때 = 지금 시세 기준 + 게이지 보정 (12-03)", () => {
+  it("웹 시세가 오면 웹 중앙값 기준: 130,000 × 0.85 × 0.9 = 99,450 → × 0.56 − 3,800 → 51,000", () => {
+    const r = priceCalc({ median: 115000, baseSource: "real", realCount: 12, gradeRange: ["B"], category: "스트리트·스포츠", webMedian: 130000 });
+    expect(r.buy?.base).toBe("web");
+    expect(r.buy?.max).toBe(51000);
+    expect(r.buy?.formula).toContain("웹 시세 중앙값 130,000원");
+  });
+  it("게이지 2칸 이하면 보수적 판매가를 10% 더 낮춘다", () => {
+    const r = priceCalc({ median: 100000, baseSource: "ask", realCount: 0, gradeRange: ["A"], category: "스트리트·스포츠" });
+    expect(r.score.score).toBeLessThanOrEqual(2);
+    // 100,000 × A 1.0 × (1 − 범위 18~20%) × 0.9 → 게이지 문구 포함
+    expect(r.buy?.formula).toContain("−10%");
+    expect(r.buy!.conservative).toBeLessThan(82000);
   });
 });

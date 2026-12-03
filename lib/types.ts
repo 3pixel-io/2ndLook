@@ -38,6 +38,13 @@ export interface LookupQuery {
 }
 
 export type Confidence = "high" | "medium" | "low";
+/** 가격 신뢰도 게이지 (1~5칸). 12-03 확정: ①근거 일치 0/1/2 ②실거래 수 0/0.5/1 ③등급 확정 0/1 ④웹 일치 0/1 → 합계 내림, 최소 1 */
+export interface ConfidenceScore {
+  score: 1 | 2 | 3 | 4 | 5;
+  parts: { match: number; count: number; graded: number; webAgree: number };
+  reasons: string[];   // 칸이 깎인 이유 (화면에 · 로 표시)
+  hint: string | null; // 올리는 방법 (화면에 → 로 표시)
+}
 
 export interface LookupResult {
   level: "lot" | "line" | "brand" | "none";   // lot=같은 LOT(55501), line=같은 기본 모델(501), brand=브랜드 평균

@@ -27,6 +27,9 @@ export const CATEGORY_MARGIN: Record<string, number> = {
 };
 export const DEFAULT_MARGIN = 0.45;
 
+/** 살 때 신뢰도 게이지 보정 (12-03): 게이지가 낮을수록 보수적 판매가를 더 낮춰 덜 주고 산다 */
+export const BUY_GAUGE_DISCOUNT: Record<number, number> = { 5: 0, 4: 0, 3: 0.05, 2: 0.1, 1: 0.1 };
+
 /** 배송·포장비 (원) */
 export const SHIPPING_COST = 3800;
 
@@ -42,7 +45,8 @@ export const LOOKUP = {
 export const CONFIDENCE = {
   HIGH_MIN_REAL: 5,       // 실거래 5건 이상 + 등급 확정 → 높음
   WEB_DIFF_LOW: 0.3,      // 실거래와 웹 시세 차이 30% 이상 → 낮음
-  RANGE_SPREAD: { high: 0.1, medium: 0.15, low: 0.2 }, // 범위 표시 폭 (±)
+  RANGE_SPREAD: { high: 0.1, medium: 0.15, low: 0.2 }, // (구) 3단계 범위 폭
+  SCORE_SPREAD: { 5: 0.08, 4: 0.1, 3: 0.15, 2: 0.18, 1: 0.2 } as Record<number, number>, // 게이지 칸별 범위 폭 (±)
 };
 
 /** 관부가세 (해외 직구 도착가) */

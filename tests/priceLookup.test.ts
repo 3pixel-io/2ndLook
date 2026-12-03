@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceLookup, modelCodes, normBrand, median, isLvcName } from "../lib/tools/priceLookup";
+import { priceLookup, modelCodes, normBrand, median, isLvcName, normalizeLine } from "../lib/tools/priceLookup";
 import type { Trade } from "../lib/types";
 
 const t = (name: string, price: number, extra: Partial<Trade> = {}): Trade => ({
@@ -141,4 +141,17 @@ describe("LVC 판별", () => {
     const r = priceLookup(pool, { brand: "Levi's", line: "70646" });
     expect(r.median).toBe(150000);
   });
+});
+
+describe("모델 번호 정리 (일반은 3자리, LVC만 5자리)", () => {
+  it("일반 LOT은 3자리", () => {
+    expect(normalizeLine("Levi's", "20517")).toBe("517");
+    expect(normalizeLine("Levi's", "40517 orange tab")).toBe("517 orange tab");
+    expect(normalizeLine("Levi's", "00501")).toBe("501");
+  });
+  it("LVC는 5자리 유지, LVC 표시가 없으면 붙임", () => {
+    expect(normalizeLine("Levi's", "LVC 70646")).toBe("LVC 70646");
+    expect(normalizeLine("Levi's", "70646")).toBe("LVC 70646");
+  });
+  it("리바이스가 아니면 그대로", () => expect(normalizeLine("Carhartt", "B11")).toBe("B11"));
 });

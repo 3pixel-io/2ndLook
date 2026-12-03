@@ -1,0 +1,418 @@
+"use client";
+// 화면 3: 검수 리포트 (Stitch "검수 리포트 (웹)" 구현) — 결론 → 근거 → 쓸 것 → 참고
+// 넓은 화면은 Stitch 웹 배치, 좁은 화면은 한 칸으로 쌓인다.
+import { useMemo, useRef, useState } from "react";
+import {
+  AlertCircle, AlertTriangle, Camera, Check, CheckCircle2, ChevronLeft, CircleDashed, ClipboardCheck, Copy,
+  FileText, Loader2, Share, Tag, TrendingUp, X,
+} from "lucide-react";
+import { Gauge, won } from "./ui";
+import { ItemCard, CONDITION, spriteKindOf } from "./ItemCard";
+import { CheckList } from "./CheckList";
+import type { Mode, Photo } from "./UploadScreen";
+
+const TYPE_KO: Record<string, string> = { top: "상의", bottom: "하의", outer: "아우터", bag: "가방", shoes: "신발", other: "기타" };
+const GLASS = "bg-white/40 backdrop-blur-lg border border-white/70 rounded-md shadow-[0_8px_32px_rgba(26,29,35,0.06)]";
+
+
+const SEV_CLS: Record<string, string> = {
+  Gentle: "bg-grade-s-bg text-on-grade-s", Moderate: "bg-grade-b-bg text-on-grade-b", Fair: "bg-grade-c-bg text-on-grade-c",
+};
+
+/** 웹 시세로 그리는 가격 추세 (날짜가 확인된 웹 가격이 2건 이상일 때만, 지어낸 값 없음) */
+function useTrend(samples: { date?: string | null; price: number; type?: string }[]) {
+  return useMemo(() => {
+    const from = new Date(); from.setFullYear(from.getFullYear() - 1); // 최근 1년
+    const pts = samples
+      .filter((s) => !!s.date)
+      .map((s) => ({ t: new Date(s.date as string).getTime(), p: s.price, real: s.type === "real" }))
+      .filter((x) => Number.isFinite(x.t) && x.t >= from.getTime())
+      .sort((a, b) => a.t - b.t);
+    if (pts.length < 2) return { pts, line: "", dots: [] as { x: number; y: number; real: boolean }[], delta: null as number | null };
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+    const ps = pts.map((x) => x.p), lo = Math.min(...ps), hi = Math.max(...ps);
+    const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * 480;
+    const y = (p: number) => (hi === lo ? 34 : 52 - ((p - lo) / (hi - lo)) * 36);
+    const line = pts.map((q, i) => `${i ? "L" : "M"} ${x(q.t).toFixed(0)} ${y(q.p).toFixed(0)}`).join(" ");
+    const dots = pts.map((q) => ({ x: x(q.t), y: y(q.p), real: q.real }));
+    const delta = ((ps[ps.length - 1] - ps[0]) / ps[0]) * 100;
+    return { pts, line, dots, delta };
+  }, [samples]);
+}
+
+export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, onAddPhoto, adding, onRecheck }: {
+  data: any; photos: Photo[]; mode: Mode; setMode: (m: Mode) => void; webLoading: boolean;
+  onBack: () => void; onAddPhoto: (file: File) => void; adding: boolean;
+  onRecheck?: () => void; // 체크리스트 화면으로 다시 (부위 사진을 모두 올렸으면 없음)
+}) {
+  const { item, grade, price, defects, unverified, texts, sources, warnings, meta } = data;
+  const score = price.score;
+  const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [sheet, setSheet] = useState<string | null>(null);
+  const [picked, setPicked] = useState<File | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const sell = mode === "sell";
+  const webItems = sources.web?.items ?? [];
+  const trend = useTrend(webItems);
+  const sizeLabel = String(item.size ?? "").replace(/사이즈$/, "").trim();
+  // 웹 시세 분포 계산 (점 위치는 가격 순서대로, 겹치면 위아래로 비켜 놓음)
+  const dist = useMemo(() => {
+    const ps = webItems.map((w: any) => w.price).filter((x: number) => x > 0);
+    if (!ps.length) return null;
+    const ours = sell ? price.sell?.value : price.buy?.max;
+    const all = [...ps, ...(ours ? [ours] : []), ...(sell && price.sell ? [price.sell.low, price.sell.high] : [])];
+    const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo);
+    const X = (v: number) => 12 + ((v - lo) / span) * 456;
+    const placed: number[] = [];
+    const dots = webItems.map((w: any) => {
+      const x = X(w.price); const near = placed.filter((p) => Math.abs(p - x) < 12).length; placed.push(x);
+      return { x, dy: near === 0 ? 0 : (near % 2 ? -1 : 1) * Math.ceil(near / 2) * 12, real: w.type === "real" };
+    });
+    const sorted = [...ps].sort((a, b) => a - b), webMedian = sorted[sorted.length >> 1];
+    const real = webItems.filter((w: any) => w.type === "real").length;
+    const ratio = ours ? Math.round(((webMedian - ours) / ours) * 100) : 0;
+    const summary = ours ? (ratio >= 0 ? `웹 중앙값이 추천가보다 ${ratio}% 높아요` : `웹 중앙값이 추천가보다 ${-ratio}% 낮아요`) : `판매완료 ${real}건`;
+    return { lo, hi, dots, ours: ours ? X(ours) : null, band: sell && price.sell ? [X(price.sell.low), X(price.sell.high)] : null, webMedian, summary };
+  }, [webItems, sell, price]);
+  const accent = sell ? "text-chip-active" : "text-on-grade-c";
+  const disclosureLines: string[] = String(texts.disclosure ?? "").split("\n").filter(Boolean);
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(texts.disclosure); } catch { /* 무시 */ }
+    setCopied(true); setTimeout(() => setCopied(false), 1800);
+  };
+  const share = async () => {
+    const text = `[2ndLook 검수] ${item.brand} ${item.line} · 등급 ${grade.range.join("~")} · 적정 판매가 ${won(price.sell?.value)}\n\n${texts.disclosure}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "2ndLook 검수 리포트", text });
+      else { await navigator.clipboard.writeText(text); setShared(true); setTimeout(() => setShared(false), 1800); }
+    } catch { /* 취소 */ }
+  };
+  const closeSheet = () => { if (!adding) { setSheet(null); setPicked(null); } };
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* 상단 바 */}
+      <header className="w-full border-b border-white/60 bg-white/40 backdrop-blur-lg sticky top-0 z-10">
+        <div className="max-w-[1120px] mx-auto px-lg lg:px-2xl h-[64px] flex items-center justify-between">
+          <div className="flex items-center gap-md">
+            <button type="button" aria-label="뒤로 가기" onClick={onBack}
+              className="w-[44px] h-[44px] rounded-full bg-white/45 backdrop-blur-lg border border-white/70 inline-flex items-center justify-center shadow-[0_4px_12px_rgba(26,29,35,0.05)] hover:bg-white/70 transition-colors">
+              <ChevronLeft className="w-5 h-5" aria-hidden />
+            </button>
+            <span className="text-title-md font-bold">검수 리포트</span>
+          </div>
+          <button type="button" onClick={share}
+            className="min-h-[44px] px-md py-sm rounded-[8px] bg-white/45 backdrop-blur-lg border border-white/70 inline-flex items-center gap-xs shadow-[0_4px_12px_rgba(26,29,35,0.05)] hover:bg-white/70 transition-colors">
+            <Share className="w-4 h-4 text-on-surface-variant" aria-hidden />
+            <span className="text-label-md font-bold">{shared ? "복사됨" : "리포트 공유"}</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-[1120px] mx-auto px-lg lg:px-2xl py-2xl flex flex-col gap-3xl">
+        {/* 1. 결론 (왼쪽 아이템 카드 / 오른쪽 가격 + 근거) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg lg:gap-2xl items-start">
+          <section className="lg:col-span-5 flex flex-col gap-md lg:sticky lg:top-[88px]">
+            <h2 className="text-label-md font-bold text-on-surface-muted">결론</h2>
+            <ItemCard
+              photos={photos}
+              frontPhoto={data.frontPhoto}
+              title={`${item.brand} ${item.line}`.trim()}
+              subtitle={[item.color, sizeLabel].filter(Boolean).join(" · ")}
+              grade={grade}
+              fadeTag={data.fadeTag}
+              typeLabel={TYPE_KO[item.type] ?? item.type}
+              kind={spriteKindOf(item.type, item.line)}
+              stats={{
+                condition: CONDITION[grade.value] ?? grade.value,
+                sales: `${sources.real.count}건`,
+                salesSub: sources.real.level === "lot" ? "같은 LOT" : sources.real.level === "line" ? "같은 모델" : "브랜드",
+                // 연대는 근거가 있을 때만 (lib/tools/era.ts). 짐작이면 "추정 · 근거"로 표시
+                year: item.era || "-",
+                yearSub: item.era
+                  ? `${item.eraEstimated ? "추정 · " : ""}${item.eraBasis}`
+                  : item.line?.toUpperCase().includes("LVC") ? "LVC 복각" : [sizeLabel, item.madeIn].filter(Boolean).join(" · ") || "근거 없음",
+              }}
+            />
+          </section>
+
+          <div className="lg:col-span-7 flex flex-col gap-2xl">
+            <section className="flex flex-col gap-md">
+              <h2 className="text-label-md font-bold text-on-surface-muted lg:invisible">가격</h2>
+              <article className={`${GLASS} p-lg flex flex-col gap-md`}>
+                {/* 팔 때(파랑) / 살 때(빨강) — 가격 카드 맨 위 */}
+                <div role="tablist" aria-label="가격 기준 선택" className="grid grid-cols-2 p-xs rounded-md bg-white/50 border border-white/70 gap-xs">
+                  <button role="tab" aria-selected={sell} onClick={() => setMode("sell")}
+                    className={`min-h-[44px] rounded-[8px] inline-flex items-center justify-center text-label-lg font-bold transition-colors ${sell ? "bg-chip-active text-white shadow-[0_2px_10px_rgba(43,76,201,0.28)]" : "text-on-info hover:bg-info-bg/60"}`}>팔 때</button>
+                  <button role="tab" aria-selected={!sell} onClick={() => setMode("buy")}
+                    className={`min-h-[44px] rounded-[8px] inline-flex items-center justify-center text-label-lg font-bold transition-colors ${!sell ? "bg-on-grade-c text-white shadow-[0_2px_10px_rgba(180,35,24,0.28)]" : "text-on-grade-c hover:bg-grade-c-bg/60"}`}>살 때</button>
+                </div>
+
+                <div className="flex items-start justify-between gap-md">
+                  <div className="flex flex-col gap-xs">
+                    <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "적정 매수가 (최대)"}</span>
+                    <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? won(price.sell?.value) : won(price.buy?.max)}</p>
+                    <p className="text-body-md font-bold text-on-surface-variant tabular-nums">
+                      {sell ? (price.sell ? `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}` : "")
+                        : price.buy ? "웹 시세 기준 · 이 가격 이하로 사야 마진이 남아요"
+                        : webLoading ? "웹 시세를 찾는 중이에요. 도착하면 매입가가 나와요" : "웹 시세가 없어 매입가를 내지 않아요"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-sm shrink-0">
+                    <div className="flex flex-col items-end gap-xs">
+                      <span className="text-label-sm font-bold text-on-surface-muted">가격 신뢰도</span>
+                      <Gauge score={score?.score ?? 1} />
+                    </div>
+                    <div className="flex items-center gap-xs">
+                      {sources.real.count > 0 && <span className="px-xs py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3 h-3" aria-hidden />실거래</span>}
+                      {webItems.length > 0 && <span className="px-xs py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3 h-3" aria-hidden />호가</span>}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-xs pt-sm border-t border-outline-variant/50">
+                  {(sell ? price.sell?.formula : price.buy?.formula) && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· {sell ? price.sell?.formula : price.buy?.formula}</p>}
+                  {score?.reasons.map((r: string) => <p key={r} className="text-label-sm font-bold text-on-surface-variant">· {r}</p>)}
+                  {score?.hint && <p className="text-label-sm font-bold text-on-info">→ {score.hint}</p>}
+                  {!sell && texts.negotiation?.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant">· 협상 포인트: {texts.negotiation.join(", ")}</p>}
+                </div>
+
+                {/* 웹 시세 분포: 날짜 없이도 그린다. 점 = 웹 가격, 띠 = 세컨룩 범위, 세로선 = 세컨룩 추천가 */}
+                <div className="pt-sm border-t border-outline-variant/50 flex flex-col gap-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-label-sm font-bold text-on-surface-muted inline-flex items-center gap-xs"><TrendingUp className="w-3.5 h-3.5" aria-hidden />웹 시세 분포</span>
+                    {dist && <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">웹 {webItems.length}건{sources.web?.sources != null ? (sources.web.loose ? " · 출처 일부 미확인" : " · 검색 출처 확인") : ""} · 중앙값 {won(dist.webMedian)}</span>}
+                  </div>
+                  <div className="w-full rounded-[8px] bg-white/50 border border-outline-variant/50 px-md py-sm min-h-[96px] flex items-center justify-center">
+                    {dist ? (
+                      <svg viewBox="0 0 480 84" className="w-full h-[84px] overflow-visible" role="img" aria-label="웹 시세 분포">
+                        <line x1="0" y1="44" x2="480" y2="44" stroke="#D1D5DF" strokeWidth="2" strokeLinecap="round" />
+                        {dist.band && <rect x={dist.band[0]} y="36" width={Math.max(4, dist.band[1] - dist.band[0])} height="16" rx="8" fill="#4E644D" fillOpacity="0.18" />}
+                        {dist.dots.map((d, i) => <circle key={i} cx={d.x} cy={44 + d.dy} r="6" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="2" />)}
+                        {dist.ours != null && (<>
+                          <line x1={dist.ours} y1="22" x2={dist.ours} y2="62" stroke={sell ? "#2B4CC9" : "#B42318"} strokeWidth="3" strokeLinecap="round" />
+                          <text x={dist.ours} y="15" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최대 매입"} {won(sell ? price.sell?.value : price.buy?.max)}</text>
+                        </>)}
+                        <text x="0" y="80" fontSize="11" fontWeight="700" fill="#5B6270">{won(dist.lo)}</text>
+                        <text x="480" y="80" fontSize="11" fontWeight="700" fill="#5B6270" textAnchor="end">{won(dist.hi)}</text>
+                      </svg>
+                    ) : (
+                      <span className="text-label-sm font-bold text-on-surface-variant text-center inline-flex items-center gap-xs">
+                        {webLoading ? (<><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />웹 시세를 찾고 있어요… (20~30초)</>) : "웹에서 찾은 가격이 없어요"}
+                      </span>
+                    )}
+                  </div>
+                  {dist && (
+                    <div className="flex items-center gap-md flex-wrap text-label-sm font-bold text-on-surface-variant">
+                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-full bg-on-grade-s" />판매완료</span>
+                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-full bg-on-source-ask" />판매 중</span>
+                      {sell && <span className="inline-flex items-center gap-xs"><span className="w-4 h-2.5 rounded-full bg-primary/25" />세컨룩 범위</span>}
+                      <span className="ml-auto">{dist.summary}</span>
+                    </div>
+                  )}
+                  {/* 날짜가 확인된 웹 가격이 2건 이상일 때만 추세도 보여준다 */}
+                  {trend.line && (
+                    <div className="flex flex-col gap-xs">
+                      <span className="text-label-sm font-bold text-on-surface-muted">날짜 확인된 {trend.pts.length}건 추세 {trend.delta != null && <span className={trend.delta >= 0 ? "text-on-grade-s" : "text-on-grade-c"}>{trend.delta >= 0 ? "+" : ""}{trend.delta.toFixed(1)}%</span>}</span>
+                      <svg viewBox="0 0 480 64" className="w-full h-[64px] overflow-visible" role="img" aria-label="웹 시세 추세">
+                        <path d={trend.line} fill="none" stroke="#0F6B4A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                        {trend.dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r="4" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="1.5" />)}
+                      </svg>
+                    </div>
+                  )}
+                </div>
+              </article>
+
+              {warnings.filter((w: string) => !score?.reasons.some((r: string) => w.includes(r.slice(0, 10)))).map((w: string) => (
+                <p key={w} className="px-md py-sm rounded-md bg-warning-bg text-on-warning text-body-sm font-bold flex gap-sm items-start"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />{w}</p>
+              ))}
+            </section>
+
+            {/* 2. 근거 (오른쪽 칸에서 가격 카드 바로 아래) */}
+            <section className="flex flex-col gap-md">
+              <div className="flex items-center justify-between gap-sm flex-wrap">
+                <h2 className="text-label-md font-bold text-on-surface-muted">근거 · 부위별 상태 <span className="tabular-nums">({defects.length}건)</span></h2>
+                <div className="flex items-center gap-xs flex-wrap">
+                  <span className={`px-xs py-xs rounded-[8px] text-label-sm font-bold ${SEV_CLS.Gentle}`}>Gentle</span>
+                  <span className={`px-xs py-xs rounded-[8px] text-label-sm font-bold ${SEV_CLS.Moderate}`}>Moderate</span>
+                  <span className={`px-xs py-xs rounded-[8px] text-label-sm font-bold inline-flex items-center gap-xs ${SEV_CLS.Fair}`}><AlertCircle className="w-3 h-3" aria-hidden /> Fair</span>
+                </div>
+              </div>
+              {defects.length === 0 ? (
+                <article className={`${GLASS} p-md text-body-sm font-bold text-on-surface-variant`}>사진에서 찾은 하자가 없어요</article>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-sm items-stretch">
+                  {defects.map((d: any, i: number) => {
+                    const ph = d.photo > 0 ? photos[d.photo - 1] : undefined; // 0 = 체크리스트로 판매자가 직접 확인한 하자
+                    return (
+                      <article key={i} className={`${GLASS} h-full p-md flex items-center gap-sm`}>
+                        <div className="w-12 h-12 shrink-0 rounded-[8px] overflow-hidden bg-white/50 border border-white/80 flex flex-col items-center justify-center">
+                          {ph ? <img src={ph.url} alt={`사진 ${d.photo}`} className="w-full h-full object-cover" /> : d.photo === 0 ? <ClipboardCheck className="w-5 h-5 text-primary-ink" aria-label="직접 확인" /> : <span className="text-label-sm font-bold text-on-surface-variant">사진 {d.photo}</span>}
+                        </div>
+                        <div className="flex-1 min-w-0 flex flex-col gap-xs">
+                          <div className="flex items-center justify-between gap-xs flex-wrap">
+                            <h3 className="text-label-lg font-bold">{d.photo === 0 ? "직접 확인" : `사진 ${d.photo}`} · {d.area}</h3>
+                            <span className={`px-xs py-xs rounded-[8px] text-label-sm font-bold shrink-0 ${SEV_CLS[d.severity] ?? SEV_CLS.Gentle}`}>{d.severity}</span>
+                          </div>
+                          <p className="text-body-sm font-bold text-on-surface-variant text-pretty">{d.note}</p>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              {data.checked ? (
+                <CheckList parts={data.original?.unverified ?? unverified} range={grade.range} checked={data.checked} confirming={false}
+                  onConfirm={() => {}} onReset={onRecheck} onPhoto={(u) => setSheet(u)} />
+              ) : unverified.length > 0 && (
+                <div className="flex items-center gap-md flex-wrap">
+                  {unverified.map((u: string) => (
+                    <button key={u} type="button" onClick={() => setSheet(u)}
+                      className="min-h-[44px] px-md py-xs rounded-[8px] border border-dashed border-outline bg-white/40 backdrop-blur-lg text-on-surface-variant inline-flex items-center gap-xs hover:border-primary hover:text-primary-ink shrink-0 transition-colors">
+                      <CircleDashed className="w-4 h-4" aria-hidden /><span className="text-label-md font-bold">미확인 · {u}</span>
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => setSheet(unverified[0])}
+                    className="flex-1 min-w-[240px] min-h-[44px] px-lg py-sm rounded-md bg-info-bg/85 backdrop-blur-sm text-on-info flex items-center gap-sm text-left">
+                    <Camera className="w-4 h-4 shrink-0" aria-hidden />
+                    <span className="text-body-sm font-bold">{unverified.slice(0, 2).join(", ")} 사진을 추가하면 등급이 확정돼요</span>
+                  </button>
+                  {onRecheck && (
+                    <button type="button" onClick={onRecheck}
+                      className="min-h-[44px] px-md rounded-[8px] bg-primary text-on-primary text-label-md font-bold inline-flex items-center gap-xs shrink-0">
+                      <ClipboardCheck className="w-4 h-4" aria-hidden />체크리스트로 확정
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+
+        {/* 3. 쓸 것 */}
+        <section className="flex flex-col gap-md">
+          <h2 className="text-label-md font-bold text-on-surface-muted">쓸 것 · 하자 고지 문구</h2>
+          <div className={`${GLASS} p-lg lg:p-xl flex flex-col gap-lg`}>
+            <div className="flex items-center justify-between gap-md flex-wrap">
+              <div className="flex items-center gap-sm">
+                <div className="w-9 h-9 rounded-[8px] bg-primary-soft text-primary-ink flex items-center justify-center shrink-0"><FileText className="w-4 h-4" aria-hidden /></div>
+                <span className="text-title-md font-bold">판매글 붙여넣기용</span>
+                <span className="px-xs py-xs rounded-[8px] bg-primary-soft text-primary-ink text-label-sm font-bold">자동 작성</span>
+              </div>
+              <button type="button" onClick={copy}
+                className="min-h-[44px] px-lg py-sm rounded-[8px] bg-white/80 border border-outline-variant inline-flex items-center gap-xs shrink-0 shadow-[0_2px_8px_rgba(26,29,35,0.04)] hover:bg-white transition-colors">
+                {copied ? <Check className="w-4 h-4 text-primary-ink" aria-hidden /> : <Copy className="w-4 h-4 text-primary-ink" aria-hidden />}
+                <span className="text-label-md font-bold">{copied ? "복사됨" : "문구 복사"}</span>
+              </button>
+            </div>
+            <div className="rounded-md bg-white/60 border border-outline-variant/60 border-l-4 border-l-primary px-lg lg:px-xl py-lg">
+              <div className="text-body-md font-bold leading-[1.8] flex flex-col gap-xs max-w-[72ch]">
+                {disclosureLines.map((l, i) => <p key={i}>{l}</p>)}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-sm flex-wrap pt-sm border-t border-outline-variant/50">
+              <div className="flex items-center gap-xs flex-wrap">
+                <span className="px-sm py-xs rounded-full bg-white/70 border border-outline-variant/70 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Check className="w-3 h-3 text-primary-ink" aria-hidden /> 컨디션 점수 포함</span>
+                <span className="px-sm py-xs rounded-full bg-white/70 border border-outline-variant/70 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Check className="w-3 h-3 text-primary-ink" aria-hidden /> 하자 {defects.length}건 반영</span>
+                {unverified.length > 0 && <span className="px-sm py-xs rounded-full bg-white/70 border border-outline-variant/70 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Check className="w-3 h-3 text-primary-ink" aria-hidden /> 미확인 부위 안내</span>}
+              </div>
+              <span className="text-label-sm font-bold text-on-surface-muted tabular-nums">공백 포함 {String(texts.disclosure ?? "").length}자</span>
+            </div>
+          </div>
+          <p className="text-body-sm font-bold text-on-surface-variant px-xs">최종 확인과 고지 책임은 판매자에게 있어요</p>
+        </section>
+
+        {/* 4. 참고 */}
+        <section className="flex flex-col gap-md">
+          <h2 className="text-label-md font-bold text-on-surface-muted">참고 · 시세 근거</h2>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-stretch">
+            <article className={`${GLASS} lg:col-span-5 h-full p-lg lg:p-xl flex flex-col gap-md`}>
+              <div className="flex items-center justify-between">
+                <h3 className="text-title-md font-bold">내 실거래 {sources.real.count}건</h3>
+                <span className="px-sm py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden />실거래</span>
+              </div>
+              {sources.real.samples.length === 0 && <p className="text-body-sm font-bold text-on-surface-variant">같은 모델 거래가 없어요</p>}
+              {sources.real.samples.map((s: any, i: number) => (
+                <div key={i} className="min-h-[44px] flex items-center justify-between gap-md pt-md border-t border-outline-variant/60">
+                  <div className="flex flex-col gap-xs min-w-0">
+                    <span className="text-body-sm font-bold text-on-surface-variant tabular-nums">{String(s.date).replaceAll("-", ".")}</span>
+                    <span className="text-body-md font-bold truncate">{s.name}</span>
+                  </div>
+                  <span className="text-title-md font-bold tabular-nums shrink-0">{won(s.price)}</span>
+                </div>
+              ))}
+            </article>
+
+            <article className={`${GLASS} lg:col-span-7 h-full p-lg lg:p-xl flex flex-col gap-md`}>
+              <div className="flex items-center justify-between">
+                <h3 className="text-title-md font-bold">웹 시세</h3>
+                {webLoading
+                  ? <span className="text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Loader2 className="w-3.5 h-3.5 animate-spin text-primary-ink" aria-hidden />웹 시세 찾는 중…</span>
+                  : <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">{sources.web?.items?.length ?? 0}건{sources.web?.dropped ? ` · 출처 불명 ${sources.web.dropped}건 제외` : ""}</span>}
+              </div>
+              {sources.web?.items?.map((w: any, i: number) => (
+                <div key={i} className="min-h-[44px] flex items-center justify-between gap-sm pt-sm border-t border-outline-variant/60">
+                  <div className="flex items-center gap-sm flex-wrap">
+                    {w.url ? <a href={w.url} target="_blank" rel="noreferrer" className="text-body-md font-bold underline decoration-outline">{w.platform}</a> : <span className="text-body-md font-bold">{w.platform}</span>}
+                    {w.type === "real"
+                      ? <span className="px-sm py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden />판매완료</span>
+                      : <span className="px-sm py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3.5 h-3.5" aria-hidden />판매 중</span>}
+                  </div>
+                  <span className="flex items-center gap-sm shrink-0">
+                    {w.date && <span className="text-body-sm font-bold text-on-surface-variant tabular-nums">{String(w.date).replaceAll("-", ".")}</span>}
+                    <span className="text-title-md font-bold tabular-nums">{won(w.price)}</span>
+                  </span>
+                </div>
+              ))}
+              {webLoading && (
+                <div className="min-h-[44px] flex items-center justify-between gap-md pt-sm border-t border-outline-variant/60" aria-busy="true">
+                  <div className="flex items-center gap-sm"><div className="w-20 h-4 rounded-sm bg-white/60 animate-pulse" /><div className="w-16 h-5 rounded-[8px] bg-white/60 animate-pulse" /></div>
+                  <div className="w-24 h-4 rounded-sm bg-white/60 animate-pulse" />
+                </div>
+              )}
+              {!webLoading && (sources.web?.items?.length ?? 0) === 0 && (
+                <p className="pt-sm border-t border-outline-variant/60 text-body-sm font-bold text-on-surface-variant">{data.webPending ? "웹에서 찾은 가격이 없어요" : "실거래가 충분해 웹 시세는 찾지 않았어요"}</p>
+              )}
+            </article>
+          </div>
+        </section>
+
+        <footer className="pt-md text-center">
+          <p className="text-body-sm font-bold text-on-surface-variant tabular-nums">분석 {(meta.inspectMs / 1000).toFixed(1)}초</p>
+        </footer>
+      </main>
+
+      {/* 미확인 부위 사진 추가 */}
+      {sheet && (
+        <div className="fixed inset-0 z-50 bg-on-surface/35 backdrop-blur-sm flex items-center justify-center p-lg" role="dialog" aria-modal="true" onClick={(e) => { if (e.target === e.currentTarget) closeSheet(); }}>
+          <div className="w-full max-w-[440px] rounded-lg bg-white/95 backdrop-blur-xl border border-white p-xl shadow-[0_20px_48px_rgba(26,29,35,0.16)] flex flex-col gap-md">
+            <div className="flex items-start justify-between gap-sm">
+              <div className="flex flex-col gap-xs">
+                <h3 className="text-title-md font-bold">{sheet} 사진 추가</h3>
+                <p className="text-body-sm font-bold text-on-surface-variant">이 부위 사진을 올리면 {grade.range.join("~")} 범위가 확정 등급으로 바뀌어요</p>
+              </div>
+              <button type="button" aria-label="닫기" onClick={closeSheet} className="w-[36px] h-[36px] rounded-full bg-white/70 border border-outline-variant text-on-surface-variant inline-flex items-center justify-center shrink-0 hover:text-on-surface"><X className="w-4 h-4" /></button>
+            </div>
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f?.type.startsWith("image/")) setPicked(f); }}
+              className="w-full min-h-[140px] rounded-md border border-dashed border-outline bg-white/50 p-lg flex flex-col items-center justify-center gap-xs cursor-pointer hover:border-primary transition-colors">
+              <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => setPicked(e.target.files?.[0] ?? null)} />
+              {picked ? <img src={URL.createObjectURL(picked)} alt="선택한 사진" className="h-24 rounded-[8px] object-cover" /> : <Camera className="w-6 h-6 text-primary-ink" aria-hidden />}
+              <span className="text-label-md font-bold">{picked ? `${picked.name} 선택됨` : "사진 선택 또는 드래그하여 업로드"}</span>
+              <span className="text-body-sm font-bold text-on-surface-variant">안쪽 스티치가 잘 보이게 찍어주세요</span>
+            </label>
+            {photos.length >= 10 && <p className="text-label-sm font-bold text-on-grade-c">사진이 이미 10장이에요. 마지막 사진 대신 들어가요</p>}
+            <button type="button" disabled={!picked || adding}
+              onClick={async () => { if (picked) { await onAddPhoto(picked); setSheet(null); setPicked(null); } }}
+              className="min-h-[44px] px-md py-sm rounded-[8px] bg-primary text-on-primary text-label-md font-bold inline-flex items-center justify-center gap-xs disabled:opacity-50 disabled:cursor-not-allowed">
+              {adding ? <><Loader2 className="w-4 h-4 animate-spin" aria-hidden />다시 검수하는 중…</> : "검수에 반영하기"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
