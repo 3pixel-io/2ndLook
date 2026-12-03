@@ -28,19 +28,7 @@ coverage/
 eval/results/
 data/external/
 
-data/external/
-
-# Å° ÆÄÀÏ
-gcp-key.json
-*-key.json
-service-account*.json
-
-# Å° ÆÄÀÏ
-gcp-key.json
-*-key.json
-service-account*.json
-
-# Å° ÆÄÀÏ
+# í‚¤ íŒŒì¼
 gcp-key.json
 *-key.json
 service-account*.json

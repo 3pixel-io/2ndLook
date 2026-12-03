@@ -11,7 +11,8 @@ export function loadTrades(): Promise<Trade[]> {
     // 로컬: data/trades.csv  /  배포(12-03): TRADES_CSV_PATH로 다른 위치 지정 가능
     const file = process.env.TRADES_CSV_PATH || path.join(process.cwd(), "data", "trades.csv");
     try {
-      return parseTrades(await readFile(file, "utf8"));
+      // 경로가 환경 변수라 빌드가 프로젝트 전체를 서버 파일로 끌어오지 않게 표시 (Turbopack 경고 해소)
+      return parseTrades(await readFile(/*turbopackIgnore: true*/ file, "utf8"));
     } catch {
       console.warn(`[loadTrades] ${file}을 읽지 못했어요. 실거래 없이 진행합니다.`);
       return [];

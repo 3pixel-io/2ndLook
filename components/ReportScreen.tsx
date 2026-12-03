@@ -68,7 +68,8 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
     const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo);
     const X = (v: number) => 12 + ((v - lo) / span) * 456;
     const placed: number[] = [];
-    const dots = webItems.map((w: any) => {
+    type Dot = { x: number; dy: number; real: boolean };
+    const dots: Dot[] = webItems.map((w: any) => {
       const x = X(w.price); const near = placed.filter((p) => Math.abs(p - x) < 12).length; placed.push(x);
       return { x, dy: near === 0 ? 0 : (near % 2 ? -1 : 1) * Math.ceil(near / 2) * 12, real: w.type === "real" };
     });
@@ -204,7 +205,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                       <svg viewBox="0 0 480 84" className="w-full h-[84px] overflow-visible" role="img" aria-label="웹 시세 분포">
                         <line x1="0" y1="44" x2="480" y2="44" stroke="#D1D5DF" strokeWidth="2" strokeLinecap="round" />
                         {dist.band && <rect x={dist.band[0]} y="36" width={Math.max(4, dist.band[1] - dist.band[0])} height="16" rx="8" fill="#4E644D" fillOpacity="0.18" />}
-                        {dist.dots.map((d, i) => <circle key={i} cx={d.x} cy={44 + d.dy} r="6" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="2" />)}
+                        {dist.dots.map((d: { x: number; dy: number; real: boolean }, i: number) => <circle key={i} cx={d.x} cy={44 + d.dy} r="6" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="2" />)}
                         {dist.ours != null && (<>
                           <line x1={dist.ours} y1="22" x2={dist.ours} y2="62" stroke={sell ? "#2B4CC9" : "#B42318"} strokeWidth="3" strokeLinecap="round" />
                           <text x={dist.ours} y="15" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최저가"} {won(sell ? price.sell?.value : low?.best.price)}</text>

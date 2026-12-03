@@ -6,13 +6,34 @@ import { CheckScreen } from "@/components/CheckScreen";
 import { ProgressScreen } from "@/components/ProgressScreen";
 import { ReportScreen } from "@/components/ReportScreen";
 
-async function shrink(file: Blob, max = 1600): Promise<Blob> {
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const c = document.createElement("canvas");
-  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-  return new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.85));
+// 사진 줄이기 (12-03 용량 제한 해소): 한 장을 700KB 이하 JPEG로. 10장이어도 7MB 안쪽이라 서버 제한에 안 걸린다
+//  - 1600px·품질 0.82부터 시작해, 크면 품질과 크기를 단계적으로 낮춘다
+//  - 브라우저가 못 여는 형식(일부 HEIC 등)은 <img>로 한 번 더 시도, 그래도 안 되면 원본 그대로 (서버가 한 장 7MB까지 받음)
+const PHOTO_TARGET = 700 * 1024;
+async function decode(file: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
+  try { return await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try { const img = new Image(); img.src = url; await img.decode(); return img; }
+    finally { URL.revokeObjectURL(url); }
+  }
+}
+async function shrink(file: Blob): Promise<Blob> {
+  let src: CanvasImageSource & { width: number; height: number };
+  try { src = await decode(file); } catch { return file; }
+  const toJpeg = (max: number, q: number) => new Promise<Blob>((r) => {
+    const scale = Math.min(1, max / Math.max(src.width, src.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(src.width * scale); c.height = Math.round(src.height * scale);
+    c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+    c.toBlob((b) => r(b ?? file), "image/jpeg", q);
+  });
+  let out = file;
+  for (const [max, q] of [[1600, 0.82], [1600, 0.7], [1280, 0.7], [1024, 0.65]] as const) {
+    out = await toJpeg(max, q);
+    if (out.size <= PHOTO_TARGET) break;
+  }
+  return out;
 }
 
 export default function Home() {

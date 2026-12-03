@@ -4,7 +4,10 @@ import { MAX_PHOTOS } from "@/lib/gemini/inspect";
 
 export const maxDuration = 120;
 
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+// 용량 제한 (12-03 완화): 화면에서 한 장 700KB 이하로 줄여 보내지만, 줄이기에 실패한 원본이 섞여도 받도록 넉넉하게
+// 한 장 7MB(Gemini에 사진을 직접 넣을 때의 한 장 한도), 합계 20MB (Cloud Run 요청 한도 32MB 안쪽)
+const MAX_FILE_BYTES = 7 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 
 export async function POST(req: Request) {
   try {
@@ -13,7 +16,8 @@ export async function POST(req: Request) {
     if (files.length === 0) return Response.json({ error: "사진을 올려 주세요" }, { status: 400 });
     if (files.length > MAX_PHOTOS) return Response.json({ error: `최대 ${MAX_PHOTOS}장까지 올릴 수 있어요` }, { status: 400 });
     const total = files.reduce((s, f) => s + f.size, 0);
-    if (total > MAX_TOTAL_BYTES) return Response.json({ error: "사진 용량이 너무 커요 (최대 8MB)" }, { status: 400 });
+    if (files.some((f) => f.size > MAX_FILE_BYTES)) return Response.json({ error: "사진 한 장이 너무 커요 (한 장 최대 7MB). 휴대폰 카메라로 다시 찍거나 캡처해서 올려 주세요" }, { status: 400 });
+    if (total > MAX_TOTAL_BYTES) return Response.json({ error: "사진 용량이 너무 커요 (합계 최대 20MB). 사진 수를 줄여 주세요" }, { status: 400 });
     if (files.some((f) => !f.type.startsWith("image/"))) return Response.json({ error: "이미지 파일만 올릴 수 있어요" }, { status: 400 });
 
     // 사진은 메모리에서만 쓰고 저장하지 않는다

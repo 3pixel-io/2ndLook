@@ -1,0 +1,28 @@
+# Cloud Run 배포 때 올리지 않을 파일 (gcloud run deploy --source .)
+# 폴더는 앞에 / 를 붙여 '맨 위 폴더'만 뺀다 (안 붙이면 lib/data/ 같은 코드 폴더까지 빠짐)
+# 비밀 정보 — 절대 올리지 않음. 배포 환경 변수는 --set-env-vars로 넣는다
+.env*
+gcp-key.json
+*-key.json
+service-account*.json
+
+# 사업·평가 데이터 (사진·판매가 포함)
+/data/
+/eval/
+*.xlsx
+*.zip
+
+# 개발용
+/.git/
+.gitignore
+/node_modules/
+/.next/
+/out/
+/coverage/
+/tests/
+/vitest.config.ts
+/scripts/
+/docs/
+*.log
+*.tsbuildinfo
+.DS_Store

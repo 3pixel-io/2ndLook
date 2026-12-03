@@ -6,6 +6,7 @@
 import { gemini, isRetryable, sleep } from "./client";
 import { attachSources, median as mid, type GroundingChunk } from "../tools/webVerify";
 import { cleanName } from "../tools/searchQuery";
+import { parseListings, type GroundingSupport } from "../tools/webParse";
 
 export interface WebPrice { price: number; type: "real" | "ask"; platform: string; url?: string; date?: string | null } // date: 판매완료일 또는 등록일 (YYYY-MM-DD)
 
@@ -20,10 +21,13 @@ const withTimeout = <T>(p: Promise<T>, ms: number, label: string) =>
 
 /** ① 검색: 판매글을 글로 나열 */
 async function searchStep(query: string, ms: number) {
-  const prompt = `구글 검색으로 "${query}" 판매글을 찾아라. 번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 중고 거래 페이지를 우선한다.
-판매완료(sold) 글도 함께 찾는다 (예: eBay sold, 번개장터·후루츠 판매완료). 여러 플랫폼을 검색해서 가능하면 8개 이상 찾는다.
-찾은 판매글마다 한 줄씩 적는다: 플랫폼 / 가격 / 판매완료 또는 판매 중 / 날짜(페이지에 보이면) / 상품명.
-검색 결과에서 본 것만 적고 기억으로 쓰지 않는다. 다른 모델이나 다른 품목은 빼고, 최대 12개. 못 찾으면 "없음"이라고만 적는다.`;
+  // 속도(12-03): 검색 횟수를 3번 이내로 묶고(11~21번 → 3번), 답을 정해진 한 줄 형식으로 받아 코드로 바로 읽는다
+  const prompt = `구글 검색으로 "${query}" 판매글을 찾아라. 검색은 3번 이내로 한다: ① "${query}" ② "${query} 판매완료" ③ 필요하면 영어로 eBay sold.
+번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 중고 거래 페이지를 우선하고, 가능하면 8개 이상 찾는다.
+설명 없이 판매글마다 정확히 이 형식으로 한 줄씩만 적는다:
+플랫폼 | 가격 | 판매완료 또는 판매중 | 날짜(YYYY-MM-DD, 없으면 -) | 상품명
+예: 번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32
+검색 결과에서 본 것만 적고 기억으로 쓰지 않는다. 다른 모델이나 다른 품목은 빼고, 최대 12줄. 못 찾으면 "없음"이라고만 적는다.`;
   let thinking = process.env.WEB_THINKING_LEVEL ?? "low"; // 검색 단계는 빠르게
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -32,7 +36,7 @@ async function searchStep(query: string, ms: number) {
       const res: any = await withTimeout(gemini().models.generateContent({ model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }], config }), ms, "검색");
       const gm = res.candidates?.[0]?.groundingMetadata ?? {};
       // entry = 구글 검색 추천(Search Suggestions) HTML. 약관상 검색 결과와 함께 그대로 보여줘야 한다
-      return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], queries: (gm.webSearchQueries ?? []) as string[], entry: (gm.searchEntryPoint?.renderedContent ?? null) as string | null };
+      return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], supports: (gm.groundingSupports ?? []) as GroundingSupport[], queries: (gm.webSearchQueries ?? []) as string[], entry: (gm.searchEntryPoint?.renderedContent ?? null) as string | null };
     } catch (e) {
       const msg = String((e as any)?.message ?? e);
       if (thinking !== "off" && /thinking/i.test(msg)) { thinking = "off"; continue; } // 이 모델이 생각 설정을 모르면 빼고 다시
@@ -90,9 +94,12 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
     const t1 = Date.now();
     console.log(`[web] ① 검색 "${query}" ${t1 - t0}ms · 검색어 ${s.queries.length}개 · 출처 ${s.chunks.length}개 · 답변 ${s.text.length}자`);
     if (/^\s*없음\s*$/.test(s.text) || !s.text.trim()) return { items: [], median: null, sources: s.chunks.length, dropped: 0, loose: false, entry: s.entry };
-    const raw = await extractStep(s.text, s.chunks, Math.max(3000, timeoutMs - (t1 - t0)));
+    // ② 정리: 먼저 코드로 읽는다(즉시). 형식을 안 지켜 2건 미만이면 그때만 AI 정리로
+    let raw = parseListings(s.text, s.supports);
+    let how = "코드";
+    if (raw.length < 2) { raw = await extractStep(s.text, s.chunks, Math.max(3000, timeoutMs - (t1 - t0))); how = "AI"; }
     const v = attachSources(raw, s.chunks);
-    console.log(`[web] ② 정리 ${Date.now() - t1}ms · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : " (출처 확인)"}`);
+    console.log(`[web] ② 정리(${how}) ${Date.now() - t1}ms · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : " (출처 확인)"}`);
     return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: s.chunks.length, dropped: v.dropped, loose: v.loose, entry: s.entry };
   } catch (e) {
     console.warn(`[web] 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)} → 웹 시세 없이 진행`);
