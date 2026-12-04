@@ -10,7 +10,7 @@ import { Gauge, won } from "./ui";
 import { ItemCard, CONDITION, spriteKindOf } from "./ItemCard";
 import { CheckList } from "./CheckList";
 import { GradeGuide } from "./GradeGuide";
-import { buyList, lowestAsk, statusUnknown } from "../lib/tools/lowestPrice";
+import { buyList, lowestAsk } from "../lib/tools/lowestPrice";
 import { isDomestic, isForeign } from "../lib/tools/priceCalc";
 import { notableOrigin } from "../lib/tools/texts";
 import type { Mode, Photo } from "./UploadScreen";
@@ -72,7 +72,11 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
   const fFactor: number = data.priceInput?.web?.foreignFactor ?? 1; // 해외 배율 (국내 판매글이 있으면 국내 가격에 맞춘 값)
   const basisNote = sell
     ? (domesticItems.length >= 3 ? `국내 판매글 ${domesticItems.length}건으로 계산했어요 (해외 ${webItems.length - domesticItems.length}건은 그래프에만)` : (fFactor !== 1 ? `국내 판매글이 ${domesticItems.length}건뿐이라 해외 가격(×${fFactor}, 국내 가격 기준)도 같이 썼어요` : domesticItems.length ? `국내 판매글이 ${domesticItems.length}건뿐이라 해외 가격도 그대로 같이 썼어요` : "국내 판매글이 없어 해외 가격을 그대로 썼어요"))
-    : "지금 판매 중이고 링크가 있는 글만, 싼 순서예요 (후루츠패밀리는 팔린 글도 검색에 남아 있어 판매 여부를 꼭 확인하세요)";
+    // 12-04: 구글 검색에 잡힌 시점 기준이라 이미 팔린 글이 섞인다 (사이트를 직접 열어 확인하지 않음 = 크롤링 안 함). 확정하지 않고 확인을 안내한다
+    : "링크가 있는 판매글만, 싼 순서예요. 검색에 잡힌 시점 기준이라 이미 팔린 글이 있을 수 있어요. 링크에서 꼭 확인하세요";
+  // 12-04: 계산 방식 설명(호가 10% 보정, 판매자 체크로 확정한 부위)은 경고 띠 대신 신뢰도 옆 느낌표에 숨긴다 (마우스를 올리거나 누르면 보임)
+  const isNote = (w: string) => /높게 올라오는 경향|판매자 체크로 확정한 부위/.test(w);
+  const notes: string[] = (warnings ?? []).filter(isNote);
   const sizeLabel = String(item.size ?? "").replace(/사이즈$/, "").trim();
   // 웹 시세 분포 계산 (점 위치는 가격 순서대로, 겹치면 위아래로 비켜 놓음)
   const dist = useMemo(() => {
@@ -204,7 +208,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
 
                 <div className="flex items-start justify-between gap-md">
                   <div className="flex flex-col gap-xs">
-                    <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "지금 살 수 있는 최저가"}</span>
+                    <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "판매글 최저가"}</span>
                     {sell || !low
                       ? <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? (price.sell?.rangeOnly ? `${won(price.sell.low).replace("원", "")}~${won(price.sell.high)}` : won(price.sell?.value)) : "-"}</p>
                       : <a href={low.best.url} target="_blank" rel="noreferrer" className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent} underline decoration-2 underline-offset-4`}>
@@ -213,12 +217,24 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                     <p className="text-body-md font-bold text-on-surface-variant tabular-nums">
                       {sell ? (price.sell ? (price.sell.rangeOnly ? "판매글이 적어 범위로 보여드려요" : `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}`) : webLoading ? "웹 시세를 찾는 중이에요 (20~40초)" : "웹에서 시세를 찾지 못했어요")
                         : low ? [low.vsMedian != null && low.vsMedian < 0 ? `웹 중앙값 ${won(low.median)}보다 ${-low.vsMedian}% 싸요` : `웹 중앙값 ${won(low.median)}`, low.verdict ? `내 등급 적정가 기준 ${low.verdict}` : ""].filter(Boolean).join(" · ")
-                        : webLoading ? "웹 시세를 찾는 중이에요" : "지금 판매 중인 글을 찾지 못했어요"}
+                        : webLoading ? "웹 시세를 찾는 중이에요" : "판매글을 찾지 못했어요"}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-sm shrink-0">
                     <div className="flex flex-col items-end gap-xs">
-                      <span className="text-label-sm font-bold text-on-surface-muted">가격 신뢰도</span>
+                      <span className="text-label-sm font-bold text-on-surface-muted inline-flex items-center gap-xs">
+                        가격 신뢰도
+                        {notes.length > 0 && (
+                          <span className="relative group inline-flex">
+                            <button type="button" aria-label="계산 참고 보기" className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-muted hover:text-on-warning focus:text-on-warning">
+                              <AlertCircle className="w-4 h-4" aria-hidden />
+                            </button>
+                            <span role="tooltip" className="invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition-opacity absolute right-0 top-full mt-xs z-20 w-[260px] p-sm rounded-md bg-warning-bg text-on-warning text-label-sm font-bold shadow-lg flex flex-col gap-xs text-left">
+                              {notes.map((n) => <span key={n}>· {n}</span>)}
+                            </span>
+                          </span>
+                        )}
+                      </span>
                       <Gauge score={score?.score ?? 1} />
                     </div>
                     <div className="flex items-center gap-xs">
@@ -298,7 +314,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   {dist && (
                     <div className="flex items-center gap-md flex-wrap text-label-sm font-bold text-on-surface-variant">
                       <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-[3px] bg-on-grade-s" />판매완료</span>
-                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-[3px] bg-on-source-ask" />판매 중</span>
+                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-[3px] bg-on-source-ask" />판매글(판매 여부 확인 필요)</span>
                       {sell && <span className="inline-flex items-center gap-xs"><span className="w-4 h-2.5 rounded-full bg-primary/25" />세컨룩 범위</span>}
                       <span className="ml-auto">{dist.summary}</span>
                     </div>
@@ -316,7 +332,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                 </div>
               </article>
 
-              {warnings.filter((w: string) => !score?.reasons.some((r: string) => w.includes(r.slice(0, 10)))).map((w: string) => (
+              {warnings.filter((w: string) => !isNote(w)).filter((w: string) => !score?.reasons.some((r: string) => w.includes(r.slice(0, 10)))).map((w: string) => (
                 <p key={w} className="px-md py-sm rounded-md bg-warning-bg text-on-warning text-body-sm font-bold flex gap-sm items-start"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />{w}</p>
               ))}
             </section>
@@ -435,11 +451,10 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                 <div key={i} className="min-h-[44px] flex items-center justify-between gap-sm pt-sm border-t border-outline-variant/60">
                   <div className="flex items-center gap-sm flex-wrap">
                     {w.url ? <a href={w.url} target="_blank" rel="noreferrer" className="text-body-md font-bold underline decoration-outline">{w.platform}</a> : <span className="text-body-md font-bold">{w.platform}</span>}
-                    {!sell && statusUnknown(w) && <span className="px-sm py-xs rounded-[8px] bg-warning-bg text-on-warning text-label-sm font-bold">판매 여부 확인 필요</span>}
                     {sell && domesticItems.length < 3 && isForeign(w.platform) && fFactor !== 1 && <span className="text-label-sm font-bold text-on-surface-muted">해외 ×{fFactor}</span>}
                     {w.type === "real"
                       ? <span className="px-sm py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden />판매완료</span>
-                      : <span className="px-sm py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3.5 h-3.5" aria-hidden />판매 중</span>}
+                      : <span className="px-sm py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3.5 h-3.5" aria-hidden />판매 여부 확인</span>}
                   </div>
                   <span className="flex items-center gap-sm shrink-0">
                     {w.date && <span className="text-body-sm font-bold text-on-surface-variant tabular-nums">{String(w.date).replaceAll("-", ".")}</span>}

@@ -132,8 +132,8 @@ export default function Home() {
   function requery(name: string) {
     const cur = latest.current;
     if (!cur?.webPending || !name.trim()) return;
+    // 12-04: 업로드 화면의 상품명(productName)은 건드리지 않는다. 바꾸면 다음 검수에 이전 이름이 남는다
     const pending = { ...cur.webPending, name: name.trim().slice(0, 60), queries: undefined };
-    setProductName(name.trim());
     setData((d: any) => d && ({ ...d, webPending: pending, sources: { ...d.sources, web: null } }));
     loadWeb(pending);
   }
@@ -268,7 +268,8 @@ export default function Home() {
         )}
       </div>
       {step === "report" && data && (
-        <ReportScreen data={data} mode={mode} setMode={setMode} webLoading={webLoading}
+        // key: 다른 검수·기록을 열면 리포트 화면을 새로 만든다 (다시 조회 칸에 이전 상품명이 남지 않게)
+        <ReportScreen key={data.recordId ?? "new"} data={data} mode={mode} setMode={setMode} webLoading={webLoading}
           // 기록에서 연 리포트는 원본 사진이 없어서 썸네일 한 장으로 카드를 그린다. 사진 추가·체크리스트 다시 하기는 끈다
           photos={data.fromHistory ? (thumbRef.current ? [{ id: "thumb", file: new Blob(), url: thumbRef.current, slot: "앞" }] : []) : photos}
           onBack={() => setStep("upload")} onAddPhoto={addAndReinspect} adding={adding}

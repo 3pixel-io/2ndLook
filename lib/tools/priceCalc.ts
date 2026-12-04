@@ -81,8 +81,8 @@ function webScore(p: Pick<PriceInput, "baseSource" | "gradeRange" | "unverified"
   const w = p.web ?? { count: 0, sold: 0, verified: false, p25: 0, p75: 0, rawMedian: 0 };
   let match = 0;
   if (p.baseSource === "web-sold") match = 2;
-  else if (w.verified && w.count >= WEB_SELL.ENOUGH) { match = 1; reasons.push(`판매완료가 ${w.sold}건뿐이라 판매 중 가격을 같이 썼어요`); }
-  else reasons.push("판매 중 가격(호가)만으로 계산했어요");
+  else if (w.verified && w.count >= WEB_SELL.ENOUGH) { match = 1; reasons.push(`판매완료가 ${w.sold}건뿐이라 판매글 가격을 같이 썼어요`); }
+  else reasons.push("판매글 가격(호가)만으로 계산했어요");
   const count = w.count >= WEB_SELL.ENOUGH ? 1 : w.count >= 3 ? 0.5 : 0;
   if (count < 1) reasons.push(`웹 시세가 ${w.count}건뿐이에요`);
   const graded = p.gradeRange.length === 1 ? 1 : 0;
@@ -208,7 +208,7 @@ export function priceCalc(p: PriceInput): PriceOutput {
   const margin = (p.category ? CATEGORY_MARGIN[p.category] : undefined) ?? DEFAULT_MARGIN;
   const buyMax = Math.max(0, floor1000(conservative * (1 - margin) - SHIPPING_COST));
 
-  const webLabel = `${w?.domesticOnly ? "국내" : "웹"} ${w?.count ?? 0}건(판매완료 ${w?.sold ?? 0} · 판매 중 ${w?.ask ?? 0}${w?.ask ? `×${WEB_SELL.ASK_DISCOUNT}` : ""}${w?.foreign ? ` · 해외 ${w.foreign}건${(w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT) === 1 ? "(그대로)" : `×${w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT}`}${w.foreignCalibrated ? "(국내 기준 보정)" : ""}` : ""}${w?.trimmed ? ` · 양 끝 ${w.trimmed}건 제외` : ""}) 중앙값`;
+  const webLabel = `${w?.domesticOnly ? "국내" : "웹"} ${w?.count ?? 0}건(판매완료 ${w?.sold ?? 0} · 판매글 ${w?.ask ?? 0}${w?.ask ? `×${WEB_SELL.ASK_DISCOUNT}` : ""}${w?.foreign ? ` · 해외 ${w.foreign}건${(w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT) === 1 ? "(그대로)" : `×${w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT}`}${w.foreignCalibrated ? "(국내 기준 보정)" : ""}` : ""}${w?.trimmed ? ` · 양 끝 ${w.trimmed}건 제외` : ""}) 중앙값`;
   const srcLabel = isWeb && w?.few ? `국내 판매글 ${w.few}건 × ${WEB_SELL.FEW_DISCOUNT} 참고가` : p.baseSource === "real" ? `${p.ledger ? "내 같은 모델 " : ""}실거래 ${p.realCount}건 중앙값`
     : isWeb && w?.ledger ? `(${webLabel} ${won(w.rawMedian)} + 내 실거래 ${w.ledger.count}건 ${won(w.ledger.median)}) ÷ 2 =`
     : isWeb ? webLabel

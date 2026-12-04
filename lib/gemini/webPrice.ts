@@ -73,18 +73,18 @@ type Lang = "ko" | "en" | "ja";
 const KO_DOUBLE_WAIT_MS = Number(process.env.WEB_KO_DOUBLE_WAIT_MS ?? 10000); // 한국어는 두 번째 결과를 10초까지 (12-04: 4건 vs 8건으로 적정가가 갈린 사례)
 const DOUBLE_WAIT_MS = Number(process.env.WEB_DOUBLE_WAIT_MS ?? 5000); // 두 번 보낸 검색 중 늦은 쪽을 기다리는 시간 (12-04)
 const SEARCH_HEDGE_MS = Number(process.env.WEB_SEARCH_HEDGE_MS ?? 10000); // 검색이 이 시간 안에 안 끝나면 예비 검색 (12-04)
-const EXCLUDED = /poshmark|포시마크|포쉬마크|ポッシュマーク/i; // 시세에서 빼는 사이트 (12-04: 한글로 적혀도 걸러지게)
+const EXCLUDED = /poshmark|포시마크|포쉬마크|ポッシュマーク|2nd\s*street|セカンドストリート|세컨드\s*스트리트/i; // 시세에서 빼는 사이트 (12-04: 한글로 적혀도 걸러지게 · 2nd STREET는 한국에서 접속이 안 돼서 제외)
 // 12-04: 세 언어를 한 요청에 몰면 검색이 47초+ 걸려 시간 초과 → 언어별로 따로, 동시에 보낸다 (가장 느린 하나만큼만 걸림)
 // 12-04: 사이트를 지정해 검색 (블로그·쇼핑몰이 섞여 출처 확인에서 버려지는 걸 줄인다)
 const SITES: Record<Lang, string[]> = {
   ko: ["bunjang.co.kr", "fruitsfamily.com", "daangn.com", "hellomarket.com"], // 12-04: 크림 → 헬로마켓 (적정가는 국내 중고 기준)
   en: ["ebay.com", "grailed.com", "depop.com"], // 12-04: Poshmark 제외 (가격이 부정확한 경우가 많음)
-  ja: ["jp.mercari.com", "fril.jp", "auctions.yahoo.co.jp", "2ndstreet.jp"],
+  ja: ["jp.mercari.com", "fril.jp", "auctions.yahoo.co.jp"],
 };
 const LANG: Record<Lang, { suffix: string; sites: string; example: string }> = {
   ko: { suffix: "중고", sites: "번개장터, 후루츠패밀리, 당근, 헬로마켓, 국내 중고·빈티지 쇼핑몰", example: "번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32" },
   en: { suffix: "used", sites: "eBay, Grailed, Depop", example: "eBay | $65 | 판매완료 | 2026-11-02 | Levi's 501 USA 32x32" },
-  ja: { suffix: "中古", sites: "メルカリ, ラクマ, ヤフオク, 2nd STREET", example: "メルカリ | 8,500円 | 판매중 | - | リーバイス 501 USA" },
+  ja: { suffix: "中古", sites: "メルカリ, ラクマ, ヤフオク", example: "メルカリ | 8,500円 | 판매중 | - | リーバイス 501 USA" },
 };
 
 /** ① 검색: 한 언어의 판매글을 글로 나열 */

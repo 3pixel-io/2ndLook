@@ -141,7 +141,7 @@ describe("팔 때 = 웹 시세 기준 (12-03)", () => {
     // 판매완료 80·90·100 + 판매 중 150×0.9=135 → 중앙값 95,000 × B 0.85 = 80,750 → 80,000
     expect(r.sell?.value).toBe(80000);
     expect(r.sell?.rangeOnly).toBe(true); // 웹 4건 → 범위로만
-    expect(r.sell?.formula).toContain("판매완료 3 · 판매 중 1×0.9");
+    expect(r.sell?.formula).toContain("판매완료 3 · 판매글 1×0.9");
     expect(r.score.parts.match).toBe(2);
   });
   it("판매완료가 부족하면 판매 중 중앙값 × 호가 보정 0.9", () => {
