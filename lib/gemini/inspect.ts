@@ -48,6 +48,8 @@ const responseSchema = {
     frontPhoto: { type: Type.INTEGER },
     nameConflict: { type: Type.STRING },
     highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+    brandNote: { type: Type.STRING },
+    features: { type: Type.ARRAY, items: { type: Type.STRING } },
     searchQueries: { type: Type.OBJECT, properties: { ko: { type: Type.STRING }, en: { type: Type.STRING }, ja: { type: Type.STRING } }, required: ["ko", "en", "ja"] },
     photoViews: { type: Type.ARRAY, items: { type: Type.STRING, enum: ["전체앞", "전체뒤", "전체옆", "부분", "택"] } },
   },

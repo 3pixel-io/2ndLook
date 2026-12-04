@@ -72,6 +72,7 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
     },
     texts: { disclosure: disclosureText(grade.value, r.defects, fade, r.unverified), negotiation: negotiationPoints(r.defects) },
     intro: introText(r.item, r.highlights), // 판매글 소개(택 정보 + 매력). 체크리스트로 등급이 바뀌어도 그대로
+    cardBack: { brandNote: r.brandNote.trim().slice(0, 60), features: r.features.map((f) => f.trim()).filter(Boolean).slice(0, 4) }, // 카드 뒷면 (12-04)
     // 웹 시세가 도착하면 /api/web-price가 이 입력으로 가격·게이지를 다시 계산한다
     webPending: needWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, name: opts.name, era: r.item.era || undefined, year: (r.item as any).year || undefined, type: r.item.type, queries: r.searchQueries, priceInput } : null, // era: 검색어에 연대 반영
     priceInput, // 체크리스트 확정(/api/confirm) 때 다시 계산하는 입력

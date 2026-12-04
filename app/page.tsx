@@ -5,6 +5,8 @@ import { UploadScreen, GUIDE, MAX_PHOTOS, type Category, type Mode, type Photo }
 import { CheckScreen } from "@/components/CheckScreen";
 import { ProgressScreen } from "@/components/ProgressScreen";
 import { ReportScreen } from "@/components/ReportScreen";
+import { Onboarding, ONBOARD_KEY } from "@/components/Onboarding";
+import { deleteHistory, listHistory, makeThumb, saveHistory, type HistoryRecord } from "@/lib/history";
 
 // 사진 줄이기 (12-03 용량 제한 해소): 한 장을 700KB 이하 JPEG로. 10장이어도 7MB 안쪽이라 서버 제한에 안 걸린다
 //  - 1280px·품질 0.8부터 시작해, 크면 품질과 크기를 단계적으로 낮춘다 (12-04: 350KB 목표)
@@ -57,6 +59,15 @@ export default function Home() {
   const [confirming, setConfirming] = useState(false);
   const [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null); // 사진 줄이는 중 (n/전체)
   const [uploadPct, setUploadPct] = useState<number | null>(null); // 사진 올리기 진행률 (12-04: 진행 화면에 실제 단계 표시)
+  // 12-04: 내 검수 기록 (이 브라우저에만 저장)
+  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const thumbRef = useRef<string | null>(null); // 지금 리포트의 정면 사진 썸네일
+  const skipSave = useRef(false); // 기록을 열기만 했을 때는 다시 저장하지 않는다 (목록 순서가 바뀌지 않게)
+  useEffect(() => { setHistory(listHistory()); }, []);
+  // 12-04: 처음 접속하면 간단 사용설명을 띄운다 (닫으면 이 브라우저에서는 다시 안 뜸)
+  const [showHelp, setShowHelp] = useState(false);
+  useEffect(() => { try { if (!localStorage.getItem(ONBOARD_KEY)) setShowHelp(true); } catch { /* 저장소를 못 쓰면 띄우지 않음 */ } }, []);
+  const closeHelp = () => { setShowHelp(false); try { localStorage.setItem(ONBOARD_KEY, "1"); } catch { /* 무시 */ } };
   const latest = useRef<any>(null); // 웹 시세가 늦게 도착했을 때 최신 결과(체크 여부)를 보기 위해
   useEffect(() => { latest.current = data; }, [data]);
 
@@ -87,6 +98,8 @@ export default function Home() {
       setPreparing(null); // 다 끝났거나 오류면 잠금 해제
     }
   }
+  // 12-04: 사진 한 번에 지우기 (메모리에서도 내린다)
+  const clearPhotos = () => setPhotos((ps) => { ps.forEach((p) => URL.revokeObjectURL(p.url)); return []; });
   const removePhoto = (id: string) => setPhotos((ps) => {
     const gone = ps.find((p) => p.id === id);
     if (gone) URL.revokeObjectURL(gone.url); // 뺀 사진은 메모리에서도 내린다
@@ -104,12 +117,25 @@ export default function Home() {
         price: d.checked ? d.price : w.price ?? d.price, // 체크로 확정한 뒤면 아래 confirm이 다시 계산
         priceInput: w.priceInput ?? d.priceInput, // 12-03: 팔 때 가격도 웹 시세 기준 → 체크리스트 확정 때 이 입력을 쓴다
         original: d.original && { ...d.original, price: w.price ?? d.original.price },
-        warnings: [...d.warnings, ...(w.price?.warnings ?? []).filter((x: string) => !d.warnings.includes(x))],
+        // 지난 웹 시세의 가격 안내는 지우고 새 안내로 (상품명을 고쳐 다시 조회할 때 이전 안내가 남지 않게)
+        warnings: [...d.warnings.filter((x: string) => !(d.webWarnings ?? []).includes(x)), ...(w.price?.warnings ?? []).filter((x: string) => !d.warnings.includes(x))],
+        webWarnings: w.price?.warnings ?? [],
       }));
       // 체크리스트로 이미 확정했다면, 웹 시세 입력으로 확정 결과를 다시 계산 (위 price는 확정 전 등급 기준이라)
       const cur = latest.current;
       if (cur?.checked && w.priceInput) confirm(cur.checked, undefined, { ...cur, priceInput: w.priceInput, sources: { ...cur.sources, web: w.web } });
     } catch { /* 웹 시세 없이도 결과는 그대로 */ } finally { setWebLoading(false); }
+  }
+
+  // 12-04: 상품명이 틀렸을 때 리포트에서 고쳐 쓰고 웹 시세만 다시 찾는다 (사진 검수는 다시 하지 않음)
+  //   검수 단계의 한·영·일 검색어(queries)는 버리고, 새 상품명으로 번역해서 검색한다
+  function requery(name: string) {
+    const cur = latest.current;
+    if (!cur?.webPending || !name.trim()) return;
+    const pending = { ...cur.webPending, name: name.trim().slice(0, 60), queries: undefined };
+    setProductName(name.trim());
+    setData((d: any) => d && ({ ...d, webPending: pending, sources: { ...d.sources, web: null } }));
+    loadWeb(pending);
   }
 
   // 미확인 부위를 체크리스트로 답해서 등급 확정 (모델 호출 없이 바로 다시 계산)
@@ -171,10 +197,31 @@ export default function Home() {
     setError(""); setStep("progress"); setData(null);
     try {
       const json = await inspect(photos);
+      json.recordId = uid(); // 내 검수 기록 id
+      thumbRef.current = await makeThumb(photos[(json.frontPhoto ?? 1) - 1]?.url ?? photos[0]?.url);
       setData(json); setStep(needCheck(json, photos) ? "check" : "report"); // 미확인이 있으면 리포트 전에 체크리스트
       if (json.webPending) loadWeb(json.webPending);
     } catch (e: any) { setError(e.message ?? String(e)); setStep("upload"); }
   }
+
+  // 리포트가 바뀔 때마다(웹 시세 도착·체크리스트 확정·다시 조회) 기록을 갱신. 웹 시세를 찾는 중에는 기다렸다가 저장
+  useEffect(() => {
+    if (!data?.recordId || webLoading || (step !== "report" && step !== "check")) return;
+    if (skipSave.current) { skipSave.current = false; return; }
+    saveHistory(data.recordId, data, thumbRef.current);
+    setHistory(listHistory());
+  }, [data, webLoading, step]);
+
+  function openHistory(id: string) {
+    const rec = listHistory().find((r) => r.id === id);
+    if (!rec) return;
+    thumbRef.current = rec.thumb;
+    skipSave.current = true;
+    setError("");
+    setData({ ...rec.data, recordId: rec.id, fromHistory: true });
+    setStep("report");
+  }
+  function removeHistory(id: string) { deleteHistory(id); setHistory(listHistory()); }
 
   // 미확인 부위 사진을 추가해서 다시 검수
   async function addAndReinspect(file: File) {
@@ -185,6 +232,7 @@ export default function Home() {
       const list = [...photos.slice(0, MAX_PHOTOS - 1), p];
       setPhotos(list);
       const json = await inspect(list);
+      json.recordId = latest.current?.recordId ?? uid();
       setData(json);
       // 체크리스트 화면에서 사진을 추가했으면: 아직 미확인이 남았을 때만 체크리스트에 머문다
       setStep((s) => (s === "check" && json.unverified?.length > 0 ? "check" : "report"));
@@ -207,7 +255,8 @@ export default function Home() {
       <div className={step === "report" ? "hidden" : "max-w-[430px] lg:max-w-[1120px] mx-auto px-lg lg:px-2xl lg:pt-xl"}>
         {step === "upload" && (
           <UploadScreen category={category} setCategory={setCategory} name={productName} setName={setProductName} photos={photos} addPhotos={addPhotos} removePhoto={removePhoto}
-            mode={mode} setMode={setMode} onStart={start} error={error} preparing={preparing} />
+            mode={mode} setMode={setMode} onStart={start} error={error} preparing={preparing} clearPhotos={clearPhotos}
+            history={history} onOpenHistory={openHistory} onDeleteHistory={removeHistory} onHelp={() => setShowHelp(true)} />
         )}
         {step === "progress" && <ProgressScreen photos={photos} done={!!data} uploadPct={uploadPct} />}
         {step === "check" && data && (
@@ -219,10 +268,13 @@ export default function Home() {
         )}
       </div>
       {step === "report" && data && (
-        <ReportScreen data={data} photos={photos} mode={mode} setMode={setMode} webLoading={webLoading}
+        <ReportScreen data={data} mode={mode} setMode={setMode} webLoading={webLoading}
+          // 기록에서 연 리포트는 원본 사진이 없어서 썸네일 한 장으로 카드를 그린다. 사진 추가·체크리스트 다시 하기는 끈다
+          photos={data.fromHistory ? (thumbRef.current ? [{ id: "thumb", file: new Blob(), url: thumbRef.current, slot: "앞" }] : []) : photos}
           onBack={() => setStep("upload")} onAddPhoto={addAndReinspect} adding={adding}
-          onRecheck={allPartsShot(photos) ? undefined : () => { resetCheck(); setStep("check"); }} />
+          onRecheck={data.fromHistory || allPartsShot(photos) ? undefined : () => { resetCheck(); setStep("check"); }} onRequery={requery} />
       )}
+      {showHelp && <Onboarding onClose={closeHelp} />}
     </main>
   );
 }

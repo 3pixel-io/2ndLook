@@ -2,6 +2,13 @@ import { describe, it, expect } from "vitest";
 import { parseListings, priceOf } from "../lib/tools/webParse";
 
 describe("webParse: 검색 답변을 코드로 읽기", () => {
+  it("통화가 숫자 앞에 오는 표기 (12-04 번개장터 글로벌)", () => {
+    expect(priceOf("번개장터 | USD 185.7 | 판매중")).toBe(259980);
+    expect(priceOf("KRW 230,000")).toBe(230000);
+    expect(priceOf("₩230,000")).toBe(230000);
+    expect(priceOf("JPY 8,500")).toBe(76500);
+    expect(priceOf("후루츠패밀리 | - | 판매완료 | - | 슈프림 핀업 치노 팬츠")).toBeNull();
+  });
   it("5번째 칸 상품명을 읽는다", () => {
     expect(parseListings("번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32")[0].title).toBe("리바이스 501 USA 32");
   });

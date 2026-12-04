@@ -128,8 +128,15 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
   background: linear-gradient(115deg, transparent 32%, rgba(255,255,255,.55) 45%, rgba(255,255,255,.95) 50%, rgba(255,255,255,.55) 55%, transparent 68%);
   background-size: 250% 100%; background-repeat: no-repeat; animation: card-sweep 3.2s ease-in-out infinite; }
 @keyframes card-sweep { 0% { background-position: 160% 0; } 55%, 100% { background-position: -60% 0; } }
+/* 카드 뒤집기 (12-04) */
+.flip-scene { perspective: 1400px; }
+.flip-inner { position: relative; transform-style: preserve-3d; transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.flip-inner.is-flipped { transform: rotateY(180deg); }
+.flip-face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flip-inner > .flip-back { position: absolute; inset: 0; transform: rotateY(180deg); } /* .medal의 position: relative보다 우선 */
+@media (prefers-reduced-motion: reduce) { .flip-inner { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .item-card-pop, .rarity-legend, .rarity-diamond, .card-flow { animation: none; } .card-shine::before { animation: none; display: none; } }
-.item-card-pop.medal::after { display: none; } /* 카드에서는 위쪽 광택이 사진을 가리지 않게 */
+.item-card-pop.medal::after, .flip-face.medal::after, .card-face.medal::after { display: none; } /* 카드 앞·뒷면은 펼쳐 보기에서도 위쪽 광택을 끈다 (사진이 흐려 보이던 문제, 12-04) */ /* 카드에서는 위쪽 광택이 사진을 가리지 않게 */
 
 /* 게임 아이템 슬롯 배경 (레트로 RPG 인벤토리: 밝은 양피지 + 스프라이트와 같은 44칸 격자) + 둥실 움직임 */
 .item-slot {

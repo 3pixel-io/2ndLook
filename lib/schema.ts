@@ -34,6 +34,8 @@ export const InspectResultZ = z.object({
   photoSuggestions: z.array(z.string()).default([]),
   frontPhoto: z.number().int().nullable().optional(), // 옷 전체 앞모습이 가장 잘 보이는 사진 번호 (1부터)
   highlights: z.array(z.string()).default([]),        // 판매글 매력 소개 2~3줄 (12-04)
+  brandNote: z.string().default(""),                  // 카드 뒷면: 브랜드 한 줄 소개 (12-04)
+  features: z.array(z.string()).default([]),          // 카드 뒷면: 옷의 특징 2~4개 (짧은 명사구, 12-04)
   searchQueries: z.object({ ko: z.string().default(""), en: z.string().default(""), ja: z.string().default("") }).optional(), // 웹 시세 검색어 (12-04: 번역 호출을 없애려고 검수에서 같이 받음)
   nameConflict: z.string().default(""),                 // 판매자 상품명과 택이 다를 때 한 줄
   photoViews: z.array(z.string()).default([]),        // 사진마다 무엇을 찍었는지: 전체앞 / 전체뒤 / 전체옆 / 부분 / 택

@@ -13,7 +13,7 @@ const won = (x: number) => `${Math.round(x).toLocaleString("ko-KR")}원`;
 export interface PriceInput {
   median: number | null;        // 기준 시세
   baseSource: "real" | "ask" | "web-sold" | "web-ask"; // real/ask = (구) 장부 기준, web-* = 12-03부터 웹 시세 기준
-  web?: { count: number; sold: number; ask?: number; verified: boolean; p25: number; p75: number; rawMedian: number; trimmed?: number; domesticOnly?: boolean; foreignDropped?: number; ledger?: Ledger }; // 웹 기준일 때 근거
+  web?: { count: number; sold: number; ask?: number; verified: boolean; p25: number; p75: number; rawMedian: number; trimmed?: number; few?: number; oneSource?: boolean; domesticOnly?: boolean; foreignDropped?: number; foreign?: number; foreignFactor?: number; foreignCalibrated?: boolean; ledger?: Ledger }; // 웹 기준일 때 근거
   realCount: number;            // 실거래 표본 수
   gradeRange: Grade[];          // gradeRule().range
   category: string | null;
@@ -94,14 +94,26 @@ function webScore(p: Pick<PriceInput, "baseSource" | "gradeRange" | "unverified"
   if (!webAgree) reasons.push("검색 출처가 확인되지 않은 가격이 섞여 있어요");
   // C. 가격이 넓게 퍼져 있으면 한 칸 깎는다 (하위 25%와 상위 25%가 1.8배 이상 차이: 서로 다른 물건·상태가 섞였을 가능성)
   const wide = w.p25 > 0 && w.p75 / w.p25 >= WEB_SELL.WIDE_RATIO;
+  // 12-04: 국내 판매글이 하나도 없으면(해외 가격만) 한 칸 감점 — 보정값이 가정이라
+  const foreignOnly = w.count > 0 && (w.foreign ?? 0) === w.count;
+  if (foreignOnly) reasons.push("국내 판매글 없이 해외 가격만으로 계산했어요");
+  if (w.few) reasons.push(`국내 판매글 ${w.few}건으로 낸 참고가예요`);
+  if (w.oneSource) reasons.push("판매글이 한 곳에서만 나왔어요");
   if (wide) reasons.push(`웹 가격 차이가 커요 (${won(w.p25)}~${won(w.p75)})`);
-  const score = Math.max(1, Math.min(5, Math.floor(match + count + graded + webAgree - (wide ? 1 : 0)))) as ConfidenceScore["score"];
+  const score = Math.max(1, Math.min(5, Math.floor(match + count + graded + webAgree - (wide ? 1 : 0) - (foreignOnly ? 1 : 0) - (w.few ? 2 : 0)))) as ConfidenceScore["score"];
   return { score, parts: { match, count, graded, webAgree }, reasons, hint };
 }
 
 /** 국내 중고 플랫폼인지 (12-04 B안: 국내 판매글이 충분하면 해외 가격은 계산에서 뺀다) */
-const DOMESTIC = /번개|bunjang|후루츠|fruits|당근|daangn|karrot|크림|kream|무신사|musinsa|중고나라|joonggonara|솔드아웃|soldout|헬로마켓|hellomarket/i;
-export const isDomestic = (platform: string | undefined) => !!platform && DOMESTIC.test(platform) && !/ebay|이베이/i.test(platform);
+// 12-04 판매자 결정: 적정가는 국내 중고 플랫폼(번개장터·후루츠패밀리·당근·헬로마켓) + 국내 중고·빈티지 쇼핑몰 기준. 크림(새상품 위주)은 국내로 치지 않는다
+const DOMESTIC = /번개|bunjang|후루츠|fruits|당근|daangn|karrot|헬로마켓|hellomarket|중고나라|joonggonara|스마트스토어|smartstore|\.co\.kr|\.kr\b/i;
+const NOT_DOMESTIC = /크림|kream|무신사|musinsa|솔드아웃|soldout|^웹$/i;
+// 해외 플랫폼 (12-04: 해외 보정 대상). 이름을 모르는 플랫폼은 보정하지 않는다
+const FOREIGN = /ebay|이베이|grailed|그레일드|depop|디팝|vinted|빈티드|poshmark|mercari|メルカリ|메르카리|ラクマ|라쿠마|rakuma|fril|ヤフオク|야후옥션|yahoo|2nd\s*street|セカンドストリート/i;
+export const isForeign = (platform: string | undefined) => !!platform && FOREIGN.test(platform);
+// 국내 플랫폼 이름이거나, 해외가 아닌 한글 이름(국내 빈티지 쇼핑몰 등)이면 국내로 본다
+export const isDomestic = (platform: string | undefined) =>
+  !!platform && !NOT_DOMESTIC.test(platform.trim()) && !isForeign(platform) && (DOMESTIC.test(platform) || /[가-힣]/.test(platform));
 
 /** 웹 시세 → 팔 때 가격 입력 (12-04 보정)
  *  A. 판매완료와 판매 중을 한데 모은다: 판매 중 가격만 × 호가 보정(0.9) 후 같이 중앙값 (예전엔 판매완료 3건이 되면 판매 중을 통째로 버려 가격이 튐)
@@ -119,9 +131,26 @@ export function webPriceInput(
   const used = domesticOnly ? domestic : items;
   const soldN = used.filter((x) => x.type === "real").length;
   const askN = used.length - soldN;
-  const pool = used.map((x) => (x.type === "real" ? x.price : x.price * WEB_SELL.ASK_DISCOUNT));
+  // 12-04: 해외 가격은 국내 시세보다 높게 나오는 경향(일본 28만~31만 vs 국내 22만~24만 사례) → 해외 판매글만 × 해외 보정
+  const foreignN = used.filter((x) => isForeign(x.platform)).length;
+  // 12-04 수정: 해외 배율을 고정 0.8로 하지 않고 국내 가격에 맞춘다 — 해외가 더 싼 경우(빈티지 리바이스 eBay 등)에 더 깎이던 문제
+  //   국내 판매글이 2건 이상이면 배율 = 국내 중앙값 ÷ 해외 중앙값 (0.7~1.2), 0~1건이면 그대로(1.0)
+  const adj = (x: { price: number; type: "real" | "ask" }) => (x.type === "real" ? x.price : x.price * WEB_SELL.ASK_DISCOUNT);
+  const dList = used.filter((x) => isDomestic(x.platform)).map(adj);
+  const dMed = dList.length >= WEB_SELL.CALIBRATE_MIN ? q(dList, 0.5) : 0; // 12-04: 국내 1건으로 맞추면 그 글 하나가 해외 전체를 흔들어서(1.3배 사례) 2건 이상일 때만
+  const fMed = q(used.filter((x) => isForeign(x.platform)).map(adj), 0.5);
+  const calibrated = dMed > 0 && fMed > 0;
+  const factor = calibrated ? Math.min(WEB_SELL.FOREIGN_MAX, Math.max(WEB_SELL.FOREIGN_MIN, dMed / fMed)) : WEB_SELL.FOREIGN_DISCOUNT;
+  const foreignFactor = Math.round(factor * 100) / 100;
+  const pool = used.map((x) => adj(x) * (isForeign(x.platform) ? foreignFactor : 1));
   // 12-04: 판매글이 3건 미만이면 적정가를 내지 않는다 (2건으로 낸 가격이 터무니없게 낮았던 사례). 같은 모델 장부가 있으면 장부로
-  const basis = pool.length < WEB_SELL.MIN_ITEMS ? [] : pool.length >= WEB_SELL.TRIM_FROM ? [...pool].sort((a, b) => a - b).slice(1, -1) : pool;
+  // 12-04: 한 플랫폼에서만 4건 이하가 나오면 적정가를 내지 않는다 (일본 한 곳 4건으로 가격이 튄 사례). 5건 이상이거나 두 곳 이상이면 OK
+  const platforms = new Set(used.map((x) => (x.platform ?? "").toLowerCase().replace(/\s/g, "")).filter(Boolean));
+  const oneSource = platforms.size === 1 && pool.length < WEB_SELL.ENOUGH; // 12-04 판매자 결정: 한 곳이어도 가격은 낸다 (안내·게이지에만 반영)
+  // 12-04 판매자 결정: 판매글이 3건 미만이어도 국내 판매글이 1건 이상이면 '참고가'를 낸다 = 국내 판매글 가격 × 0.9 (판매완료·판매 중 모두)
+  const domesticFew = pool.length < WEB_SELL.MIN_ITEMS ? used.filter((x) => isDomestic(x.platform)).map((x) => x.price * WEB_SELL.FEW_DISCOUNT) : [];
+  const few = domesticFew.length > 0;
+  const basis = pool.length < WEB_SELL.MIN_ITEMS ? domesticFew : pool.length >= WEB_SELL.TRIM_FROM ? [...pool].sort((a, b) => a - b).slice(1, -1) : pool;
   const median = q(basis, 0.5);
   // 웹이 0건이면 장부만으로 (웹 시세가 오기 전 첫 화면도 같은 가격)
   if (!basis.length && ledger) {
@@ -134,7 +163,7 @@ export function webPriceInput(
     gradeRange: o.gradeRange, category: o.category, unverified: o.unverified,
     web: {
       count: used.length, sold: soldN, ask: askN, verified: o.verified, p25: q(basis, 0.25), p75: q(basis, 0.75), rawMedian: median,
-      trimmed: pool.length - basis.length, domesticOnly, foreignDropped: items.length - used.length, ...(ledger ? { ledger } : {}),
+      trimmed: few ? 0 : pool.length - basis.length, few: few ? domesticFew.length : undefined, oneSource, domesticOnly, foreignDropped: items.length - used.length, foreign: foreignN, foreignFactor, foreignCalibrated: calibrated, ...(ledger ? { ledger } : {}),
     },
     ledger,
   };
@@ -179,13 +208,14 @@ export function priceCalc(p: PriceInput): PriceOutput {
   const margin = (p.category ? CATEGORY_MARGIN[p.category] : undefined) ?? DEFAULT_MARGIN;
   const buyMax = Math.max(0, floor1000(conservative * (1 - margin) - SHIPPING_COST));
 
-  const webLabel = `${w?.domesticOnly ? "국내" : "웹"} ${w?.count ?? 0}건(판매완료 ${w?.sold ?? 0} · 판매 중 ${w?.ask ?? 0}${w?.ask ? `×${WEB_SELL.ASK_DISCOUNT}` : ""}${w?.trimmed ? ` · 양 끝 ${w.trimmed}건 제외` : ""}) 중앙값`;
-  const srcLabel = p.baseSource === "real" ? `${p.ledger ? "내 같은 모델 " : ""}실거래 ${p.realCount}건 중앙값`
+  const webLabel = `${w?.domesticOnly ? "국내" : "웹"} ${w?.count ?? 0}건(판매완료 ${w?.sold ?? 0} · 판매 중 ${w?.ask ?? 0}${w?.ask ? `×${WEB_SELL.ASK_DISCOUNT}` : ""}${w?.foreign ? ` · 해외 ${w.foreign}건${(w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT) === 1 ? "(그대로)" : `×${w.foreignFactor ?? WEB_SELL.FOREIGN_DISCOUNT}`}${w.foreignCalibrated ? "(국내 기준 보정)" : ""}` : ""}${w?.trimmed ? ` · 양 끝 ${w.trimmed}건 제외` : ""}) 중앙값`;
+  const srcLabel = isWeb && w?.few ? `국내 판매글 ${w.few}건 × ${WEB_SELL.FEW_DISCOUNT} 참고가` : p.baseSource === "real" ? `${p.ledger ? "내 같은 모델 " : ""}실거래 ${p.realCount}건 중앙값`
     : isWeb && w?.ledger ? `(${webLabel} ${won(w.rawMedian)} + 내 실거래 ${w.ledger.count}건 ${won(w.ledger.median)}) ÷ 2 =`
     : isWeb ? webLabel
     : "판매 중 가격(호가) 중앙값";
   if (p.baseSource === "ask") warnings.push("실제 판매 기록이 없어 판매 중인 가격으로 범위를 보여드려요");
-  if (isWeb && (w?.ask ?? 0) > 0) warnings.push(`판매 중 가격은 실제 팔리는 가격보다 높게 올라오는 경향이 있어 ${Math.round((1 - WEB_SELL.ASK_DISCOUNT) * 100)}% 낮춰 계산했어요`);
+  if (isWeb && w?.few) warnings.push(`판매글이 적어 국내 판매글 ${w.few}건 가격의 90%를 참고가로 보여드려요. 상품명을 고쳐 다시 조회하면 더 찾을 수 있어요`);
+  if (isWeb && !w?.few && (w?.ask ?? 0) > 0) warnings.push(`판매 중 가격은 실제 팔리는 가격보다 높게 올라오는 경향이 있어 ${Math.round((1 - WEB_SELL.ASK_DISCOUNT) * 100)}% 낮춰 계산했어요`);
   if (isWeb && w?.domesticOnly && w.foreignDropped) warnings.push(`국내 판매글이 충분해 해외 가격 ${w.foreignDropped}건은 계산에서 뺐어요 (그래프에는 표시)`);
   if (!isWeb && score.parts.webAgree === 0) warnings.push("실거래와 웹 시세 차이가 30% 이상이에요. 범위를 넓게 보세요");
   if (isWeb && w?.ledger && Math.abs(w.rawMedian - w.ledger.median) / w.ledger.median >= CONFIDENCE.WEB_DIFF_LOW) warnings.push(`웹 시세와 내 실거래 차이가 커요 (웹 ${won(w.rawMedian)} · 실거래 ${won(w.ledger.median)})`);

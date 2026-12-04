@@ -7,16 +7,17 @@ export interface GroundingSupport { segment?: { text?: string }; groundingChunkI
 
 export const USD = 1400, JPY100 = 900; // 환산: 1달러 = 1,400원, 100엔 = 900원
 
-/** 한 줄에서 가격(원) 읽기: "85,000원", "8.5만원", "$45", "45달러", "¥3,000", "3000엔", "3,000円" */
+/** 한 줄에서 가격(원) 읽기: "85,000원", "₩85,000", "KRW 85,000", "8.5만원", "$45", "USD 45", "45달러", "¥3,000", "JPY 3000", "3000엔", "3,000円"
+ *  12-04: 통화 기호가 숫자 앞에 오는 "USD 185.7"(번개장터 글로벌 사이트 표기)을 못 읽어 국내 판매글이 0건이 되던 문제 수정 */
 export function priceOf(line: string): number | null {
   const s = line.replace(/\s+/g, " ");
   let m = s.match(/(\d+(?:\.\d+)?)\s*만\s*(\d[\d,]*)?\s*원/);
   if (m) return Math.round(Number(m[1]) * 10000 + (m[2] ? Number(m[2].replace(/,/g, "")) : 0));
-  m = s.match(/(\d{1,3}(?:,\d{3})+|\d{4,})\s*원/);
+  m = s.match(/(\d{1,3}(?:,\d{3})+|\d{4,})\s*원/) ?? s.match(/(?:₩|KRW)\s*(\d{1,3}(?:,\d{3})+|\d{4,})/i);
   if (m) return Number(m[1].replace(/,/g, ""));
-  m = s.match(/(?:US\s*)?\$\s*(\d[\d,]*(?:\.\d+)?)/i) ?? s.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:달러|USD)/i);
+  m = s.match(/(?:US\s*)?\$\s*(\d[\d,]*(?:\.\d+)?)/i) ?? s.match(/\bUSD\s*(\d[\d,]*(?:\.\d+)?)/i) ?? s.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:달러|USD)/i);
   if (m) return Math.round(Number(m[1].replace(/,/g, "")) * USD);
-  m = s.match(/[¥￥]\s*(\d[\d,]*)/) ?? s.match(/(\d[\d,]*)\s*(?:엔|円|JPY)/i);
+  m = s.match(/[¥￥]\s*(\d[\d,]*)/) ?? s.match(/\bJPY\s*(\d[\d,]*)/i) ?? s.match(/(\d[\d,]*)\s*(?:엔|円|JPY)/i);
   if (m) return Math.round((Number(m[1].replace(/,/g, "")) / 100) * JPY100);
   return null;
 }

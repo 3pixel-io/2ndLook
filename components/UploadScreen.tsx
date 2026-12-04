@@ -1,7 +1,8 @@
 "use client";
 // 화면 1: 업로드 (카테고리 칩 → 상품명 → 사진 한 번에 여러 장 → 팔 때/살 때 → 검수 시작)
 // 12-04: 부위별 칸을 없애고 찍을 부위는 안내 문구로만 보여준다. 어느 사진이 무엇인지는 AI가 분류한다(photoViews)
-import { ImagePlus, Loader2, Sparkles, X } from "lucide-react";
+import { HelpCircle, History, ImagePlus, Loader2, Sparkles, Trash2, X } from "lucide-react";
+import type { HistoryRecord } from "@/lib/history";
 import { Card, Segmented } from "./ui";
 
 export type Category = "auto" | "top" | "bottom" | "outer" | "bag" | "shoes";
@@ -24,12 +25,15 @@ export const GUIDE: Record<Category, string[]> = {
   shoes: ["옆", "위", "밑창", "뒤꿈치 안쪽", "택", "하자 부위"],
 };
 
-export function UploadScreen({ category, setCategory, name, setName, photos, addPhotos, removePhoto, mode, setMode, onStart, error, preparing = null }: {
+export function UploadScreen({ category, setCategory, name, setName, photos, addPhotos, removePhoto, mode, setMode, onStart, error, preparing = null, clearPhotos, history = [], onOpenHistory, onDeleteHistory, onHelp }: {
   category: Category; setCategory: (c: Category) => void;
   name: string; setName: (s: string) => void; // 상품명 (선택): 식별·웹 시세 검색어에 쓴다
   photos: Photo[]; addPhotos: (files: File[], slot?: string) => void; removePhoto: (id: string) => void;
   mode: Mode; setMode: (m: Mode) => void; onStart: () => void; error: string;
   preparing?: { done: number; total: number } | null; // 사진 줄이는 중이면 진행 표시하고 시작 버튼을 잠근다
+  clearPhotos?: () => void; // 사진 전체 지우기 (12-04)
+  history?: HistoryRecord[]; onOpenHistory?: (id: string) => void; onDeleteHistory?: (id: string) => void; // 내 검수 기록 (12-04)
+  onHelp?: () => void; // 사용법 다시 보기 (12-04)
 }) {
   const busy = !!preparing;
   const guide = GUIDE[category];
@@ -37,7 +41,10 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
     <div className="flex flex-col gap-2xl pb-[120px] lg:pb-3xl lg:grid lg:grid-cols-12 lg:items-start">
       <div className="flex flex-col gap-2xl lg:col-span-7">
       <header className="flex flex-col gap-xs pt-lg">
-        <span className="text-label-md font-bold text-primary-ink">2ndLook · 세컨룩 검수</span>
+        <span className="flex items-center justify-between gap-sm">
+          <span className="text-label-md font-bold text-primary-ink">2ndLook · 세컨룩 검수</span>
+          {onHelp && <button type="button" onClick={onHelp} className="min-h-[32px] px-sm rounded-full bg-white/60 border border-white/80 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><HelpCircle className="w-3.5 h-3.5" aria-hidden />사용법</button>}
+        </span>
         <h1 className="text-display-lg font-bold">사진 한 번이면 끝나요</h1>
         <p className="text-body-sm font-bold text-on-surface-variant">하자·등급·가격·판매글 문구까지</p>
       </header>
@@ -75,6 +82,29 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
           <li>다 못 찍어도 검수돼요. 안 보인 부위는 검수 뒤에 체크리스트로 물어봐요</li>
         </ul>
       </section>
+      {/* 12-04: 내 검수 기록 (이 브라우저에만 저장, 웹 시세 목록은 저장하지 않음) */}
+      {history.length > 0 && onOpenHistory && (
+        <section className="flex flex-col gap-sm">
+          <h2 className="text-label-md font-bold text-on-surface-muted inline-flex items-center gap-xs"><History className="w-4 h-4" aria-hidden />내 검수 기록 {history.length}건</h2>
+          <ul className="flex flex-col gap-xs">
+            {history.slice(0, 10).map((h) => (
+              <li key={h.id} className="glass rounded-md flex items-center gap-sm p-xs pr-sm">
+                <button type="button" onClick={() => onOpenHistory(h.id)} className="flex-1 min-w-0 flex items-center gap-sm text-left min-h-[56px]">
+                  {h.thumb ? <img src={h.thumb} alt="" className="w-12 h-12 rounded-[8px] object-cover shrink-0" /> : <span className="w-12 h-12 rounded-[8px] bg-white/60 shrink-0" />}
+                  <span className="min-w-0 flex flex-col">
+                    <span className="text-label-lg font-bold truncate">{h.title}</span>
+                    <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">등급 {h.grade}{h.price ? ` · ${h.price}` : ""} · {new Date(h.savedAt).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })} {new Date(h.savedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}</span>
+                  </span>
+                </button>
+                {onDeleteHistory && (
+                  <button type="button" aria-label={`${h.title} 기록 지우기`} onClick={() => onDeleteHistory(h.id)} className="w-9 h-9 rounded-full text-on-surface-variant hover:text-on-grade-c inline-flex items-center justify-center shrink-0"><X className="w-4 h-4" /></button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="text-label-sm font-bold text-on-surface-muted">이 기기에만 저장돼요. 웹 시세 목록은 저장하지 않으니, 기록을 연 뒤 '다시 조회'로 새로 찾을 수 있어요</p>
+        </section>
+      )}
       </div>
 
       <aside className="flex flex-col gap-2xl lg:col-span-5 lg:sticky lg:top-xl lg:pt-lg">
@@ -94,6 +124,14 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
           <p className="text-label-sm font-bold text-primary-ink inline-flex items-center gap-xs tabular-nums" aria-live="polite">
             <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />사진 정리 중 {preparing.done}/{preparing.total}
           </p>
+        )}
+        {photos.length > 0 && clearPhotos && (
+          <div className="flex justify-end">
+            <button type="button" onClick={clearPhotos} disabled={busy}
+              className="min-h-[36px] px-sm rounded-[8px] text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs hover:text-on-grade-c disabled:opacity-40">
+              <Trash2 className="w-3.5 h-3.5" aria-hidden />사진 전체 지우기 ({photos.length}장)
+            </button>
+          </div>
         )}
         {photos.length > 0 && (
           <div className="grid grid-cols-4 gap-sm">

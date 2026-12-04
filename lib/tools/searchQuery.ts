@@ -48,3 +48,13 @@ export function broadenQuery(text: string): string {
     .filter((w) => w && !(/\d/.test(w) && /[A-Za-z-]/.test(w)) && !COLORS.test(w))
     .join(" ").trim();
 }
+
+/** 한국어 짧은 검색어 (12-04): 국내 판매글 제목은 "슈프림 핀업 치노"처럼 짧게 쓰는 경우가 많아서, 품목명을 빼고 다시 찾는다
+ *  "슈프림 핀업 치노 팬츠" → "슈프림 핀업 치노", "리바이스 501 청바지" → "리바이스 501" */
+const KO_ITEM = /^(팬츠|바지|청바지|데님|진|슬랙스|치노팬츠|카고팬츠|반바지|쇼츠|후드티|후드|후드집업|집업|맨투맨|스웨트셔츠|티셔츠|반팔|긴팔|셔츠|자켓|재킷|점퍼|코트|패딩|베스트|조끼|니트|스웨터|가디건|트러커|블루종|스니커즈|신발|운동화|가방|백팩|토트백|모자|캡)$/;
+export function shortKo(q: string): string {
+  const words = q.trim().split(/\s+/);
+  const kept = words.filter((w) => !KO_ITEM.test(w));
+  if (kept.length && kept.length < words.length) return kept.join(" ");
+  return words.length > 2 ? words.slice(0, -1).join(" ") : q.trim(); // 품목명이 없으면 마지막 단어를 뺀다
+}

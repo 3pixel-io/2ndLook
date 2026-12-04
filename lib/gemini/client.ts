@@ -27,10 +27,11 @@ export const MODELS_INSPECT: string[] = [
   ...(process.env.GEMINI_MODEL_FALLBACKS || "gemini-3.7-flash,gemini-3.6-flash").split(",").map((s) => s.trim()).filter(Boolean),
 ].filter((m, i, a) => a.indexOf(m) === i);
 
-/** 503(붐빔)·429(할당량)·500은 잠깐 기다렸다 다시 시도할 가치가 있음 */
+/** 503(붐빔)·429(할당량)·500·연결 끊김은 잠깐 기다렸다 다시 시도할 가치가 있음 */
 export function isRetryable(e: unknown): boolean {
   const s = String((e as any)?.status ?? (e as any)?.code ?? "") + " " + String((e as any)?.message ?? e);
-  return /\b(503|429|500)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand/i.test(s);
+  // 12-04: 연결 끊김(fetch failed·ECONNRESET 등)도 잠깐 뒤 다시 시도할 가치가 있음
+  return /\b(503|429|500|502|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|network/i.test(s);
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

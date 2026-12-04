@@ -173,7 +173,7 @@ describe("웹 적정가 보정 A·B·C (12-04, 슈프림 핀업 치노 사례)",
   ];
   it("A. 판매완료·판매 중을 같이 써서 판매완료 3건에 끌려가지 않는다 (예전 330,000원 → 230,000원)", () => {
     const r = priceCalc(webPriceInput(it8, { verified: true, gradeRange: ["S"], category: null }));
-    expect(r.sell?.value).toBe(230000); // 중앙값 198,160 × S 1.15
+    expect(r.sell?.value).toBe(230000); // 12-04 국내 1건이라 해외 배율은 그대로 → 중앙값 198,160 × S 1.15
   });
   it("B. 국내 판매글이 3건 이상이면 국내만", () => {
     const items = [...it8, { price: 200000, type: "ask" as const, platform: "후루츠패밀리" }, { price: 220000, type: "real" as const, platform: "번개장터" }];
@@ -225,5 +225,69 @@ describe("판매글이 너무 적으면 적정가를 내지 않는다 (12-04)", 
   it("2건이어도 같은 모델 장부 3건 이상이면 장부로", () => {
     const r = priceCalc(webPriceInput([{ price: 30000, type: "ask" }, { price: 40000, type: "ask" }], { verified: true, gradeRange: ["A"], category: null, ledger: { count: 4, median: 200000, level: "line" } }));
     expect(r.sell?.value).toBe(200000);
+  });
+});
+
+describe("해외 가격 보정 (12-04)", () => {
+  const f5 = [[300000, "real", "ラクマ"], [280000, "real", "メルカリ"], [290000, "ask", "メルカリ"], [250000, "ask", "eBay"], [260000, "ask", "eBay"]]
+    .map(([price, type, platform]) => ({ price: price as number, type: type as "real" | "ask", platform: platform as string }));
+  it("해외만이면 그대로(1.0) 쓰고 게이지 한 칸 감점 (12-04 판매자 결정)", () => {
+    const r = priceCalc(webPriceInput(f5, { verified: true, gradeRange: ["S"], category: null }));
+    expect(r.sell?.value).toBe(300000); // 중앙값 261,000 × S 1.15
+    expect(r.sell?.formula).toContain("해외 5건(그대로)");
+    expect(r.score.reasons).toContain("국내 판매글 없이 해외 가격만으로 계산했어요");
+  });
+  it("플랫폼 이름을 모르면 보정하지 않는다", () => {
+    const r = priceCalc(webPriceInput([100, 110, 120].map((k) => ({ price: k * 1000, type: "real" as const })), { verified: true, gradeRange: ["A"], category: null }));
+    expect(r.sell?.value).toBe(110000);
+  });
+});
+
+describe("한 곳에서만 나온 소수 판매글 (12-04)", () => {
+  const j4 = [300, 280, 290, 260].map((k) => ({ price: k * 1000, type: "real" as const, platform: "メルカリ" }));
+  it("한 플랫폼 4건이어도 가격은 내고, 게이지 이유에 표시 (12-04 판매자 결정)", () => {
+    const r = priceCalc(webPriceInput(j4, { verified: true, gradeRange: ["S"], category: null }));
+    expect(r.sell).not.toBeNull();
+    expect(r.score.reasons).toContain("판매글이 한 곳에서만 나왔어요");
+  });
+  it("다른 곳이 1건이라도 섞이면 낸다", () => {
+    const r = priceCalc(webPriceInput([...j4, { price: 250000, type: "ask", platform: "eBay" }], { verified: true, gradeRange: ["S"], category: null }));
+    expect(r.sell?.value).not.toBeNull();
+  });
+});
+
+describe("국내 기준 (12-04 판매자 결정)", () => {
+  it("국내 = 번개장터·후루츠·당근·헬로마켓·국내 쇼핑몰, 크림·해외는 아님", () => {
+    for (const p of ["번개장터", "후루츠패밀리", "당근", "헬로마켓", "어반빈티지", "smartstore.naver.com"]) expect(isDomestic(p)).toBe(true);
+    for (const p of ["크림", "웹", "eBay", "메르카리", "メルカリ", "그레일드"]) expect(isDomestic(p)).toBe(false);
+  });
+});
+
+describe("해외 배율을 국내 가격에 맞춤 (12-04)", () => {
+  const mk = (a: [number, "real" | "ask", string][]) => a.map(([price, type, platform]) => ({ price, type, platform }));
+  const o = { verified: true, gradeRange: ["A" as const], category: null };
+  it("국내 2건 이상이면 해외가 더 싸면 올린다 (최대 1.2)", () => {
+    const r = priceCalc(webPriceInput(mk([[200000, "real", "번개장터"], [190000, "real", "후루츠패밀리"], [120000, "real", "eBay"], [130000, "real", "eBay"]]), o));
+    expect(r.sell?.formula).toContain("×1.2(국내 기준 보정)");
+  });
+  it("국내 2건 이상이면 해외가 더 비싸면 내린다 (슈프림 일본)", () => {
+    const r = priceCalc(webPriceInput(mk([[220000, "real", "번개장터"], [230000, "real", "당근"], [300000, "real", "メルカリ"], [310000, "real", "ラクマ"]]), o));
+    expect(r.sell?.formula).toContain("×0.74(국내 기준 보정)");
+  });
+  it("국내 1건뿐이면 맞추지 않고 그대로 (1건이 해외 전체를 흔들지 않게)", () => {
+    const r = priceCalc(webPriceInput(mk([[350000, "ask", "번개장터"], [250000, "real", "メルカリ"], [260000, "ask", "eBay"], [240000, "ask", "eBay"]]), o));
+    expect(r.sell?.formula).toContain("해외 3건(그대로)");
+  });
+});
+
+describe("국내 판매글 1~2건이면 참고가 (12-04 판매자 결정)", () => {
+  it("국내 1건 × 0.9 참고가, 범위로 표시하고 게이지는 낮게", () => {
+    const r = priceCalc(webPriceInput([{ price: 230000, type: "ask", platform: "번개장터" }], { verified: true, gradeRange: ["S"], category: null }));
+    expect(r.sell?.formula).toContain("국내 판매글 1건 × 0.9 참고가");
+    expect(r.sell?.rangeOnly).toBe(true);
+    expect(r.score.score).toBe(1);
+  });
+  it("해외만 1~2건이면 여전히 내지 않는다", () => {
+    expect(priceCalc(webPriceInput([{ price: 30000, type: "ask", platform: "eBay" }, { price: 40000, type: "ask", platform: "eBay" }], { verified: true, gradeRange: ["A"], category: null })).sell).toBeNull();
   });
 });

@@ -4,12 +4,14 @@
 import { useMemo, useRef, useState } from "react";
 import {
   AlertCircle, AlertTriangle, Camera, Check, CheckCircle2, ChevronLeft, CircleDashed, ClipboardCheck, Copy,
-  FileText, Loader2, Share, Tag, TrendingUp, X,
+  FileText, Loader2, RefreshCw, Share, Tag, TrendingUp, X,
 } from "lucide-react";
 import { Gauge, won } from "./ui";
 import { ItemCard, CONDITION, spriteKindOf } from "./ItemCard";
 import { CheckList } from "./CheckList";
-import { lowestAsk } from "../lib/tools/lowestPrice";
+import { GradeGuide } from "./GradeGuide";
+import { buyList, lowestAsk, statusUnknown } from "../lib/tools/lowestPrice";
+import { isDomestic, isForeign } from "../lib/tools/priceCalc";
 import { notableOrigin } from "../lib/tools/texts";
 import type { Mode, Photo } from "./UploadScreen";
 
@@ -42,14 +44,16 @@ function useTrend(samples: { date?: string | null; price: number; type?: string 
   }, [samples]);
 }
 
-export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, onAddPhoto, adding, onRecheck }: {
+export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, onAddPhoto, adding, onRecheck, onRequery }: {
   data: any; photos: Photo[]; mode: Mode; setMode: (m: Mode) => void; webLoading: boolean;
   onBack: () => void; onAddPhoto: (file: File) => void; adding: boolean;
   onRecheck?: () => void; // 체크리스트 화면으로 다시 (부위 사진을 모두 올렸으면 없음)
+  onRequery?: (name: string) => void; // 상품명을 고쳐 웹 시세만 다시 조회 (12-04)
 }) {
   const { item, grade, price, defects, unverified, texts, sources, warnings, meta } = data;
   const score = price.score;
   const [copied, setCopied] = useState(false);
+  const [nameDraft, setNameDraft] = useState<string>(data.webPending?.name || `${item.brand ?? ""} ${item.line ?? ""}`.trim()); // 다시 조회할 상품명
   const [shared, setShared] = useState(false);
   const [sheet, setSheet] = useState<string | null>(null);
   const [picked, setPicked] = useState<File | null>(null);
@@ -59,6 +63,16 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
   const trend = useTrend(webItems);
   // 살 때: 지금 살 수 있는 최저가 (판매 중 + 구글 출처 링크 있는 판매글만, lib/tools/lowestPrice.ts)
   const low = useMemo(() => lowestAsk(webItems, price.sell?.value), [webItems, price.sell?.value]);
+  // 12-04: 시세 근거를 팔 때·살 때로 나눠 보여준다
+  //  - 팔 때: 적정가 계산에 쓴 판매글 (국내 3건 이상이면 국내만, 아니면 전체 — 해외는 ×0.8 표시)
+  //  - 살 때: 지금 살 수 있는 판매글 (판매 중 · 링크 있음 · 후루츠 제외), 싼 순서
+  const domesticItems = useMemo(() => webItems.filter((w: any) => isDomestic(w.platform)), [webItems]);
+  const sellBasis = domesticItems.length >= 3 ? domesticItems : webItems;
+  const basisItems: any[] = sell ? sellBasis : buyList(webItems as any[]);
+  const fFactor: number = data.priceInput?.web?.foreignFactor ?? 1; // 해외 배율 (국내 판매글이 있으면 국내 가격에 맞춘 값)
+  const basisNote = sell
+    ? (domesticItems.length >= 3 ? `국내 판매글 ${domesticItems.length}건으로 계산했어요 (해외 ${webItems.length - domesticItems.length}건은 그래프에만)` : (fFactor !== 1 ? `국내 판매글이 ${domesticItems.length}건뿐이라 해외 가격(×${fFactor}, 국내 가격 기준)도 같이 썼어요` : domesticItems.length ? `국내 판매글이 ${domesticItems.length}건뿐이라 해외 가격도 그대로 같이 썼어요` : "국내 판매글이 없어 해외 가격을 그대로 썼어요"))
+    : "지금 판매 중이고 링크가 있는 글만, 싼 순서예요 (후루츠패밀리는 팔린 글도 검색에 남아 있어 판매 여부를 꼭 확인하세요)";
   const sizeLabel = String(item.size ?? "").replace(/사이즈$/, "").trim();
   // 웹 시세 분포 계산 (점 위치는 가격 순서대로, 겹치면 위아래로 비켜 놓음)
   const dist = useMemo(() => {
@@ -74,12 +88,22 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
       const x = X(w.price); const near = placed.filter((p) => Math.abs(p - x) < 12).length; placed.push(x);
       return { x, dy: near === 0 ? 0 : (near % 2 ? -1 : 1) * Math.ceil(near / 2) * 12, real: w.type === "real" };
     });
+    // 12-04: 점 그래프 → 막대그래프. 가격대를 3~6칸으로 나눠 칸마다 판매완료·판매 중 건수를 쌓는다
+    const nBins = Math.min(6, Math.max(3, Math.ceil(Math.sqrt(ps.length))));
+    const bw = span / nBins;
+    const bins = Array.from({ length: nBins }, (_, i) => ({ from: lo + i * bw, to: lo + (i + 1) * bw, real: 0, ask: 0 }));
+    for (const w of webItems as any[]) {
+      if (!(w.price > 0)) continue;
+      const i = Math.min(nBins - 1, Math.floor((w.price - lo) / Math.max(1, bw)));
+      if (w.type === "real") bins[i].real++; else bins[i].ask++;
+    }
+    const maxCount = Math.max(1, ...bins.map((b) => b.real + b.ask));
     const sorted = [...ps].sort((a, b) => a - b), webMedian = sorted[sorted.length >> 1];
     const real = webItems.filter((w: any) => w.type === "real").length;
     const ratio = ours ? Math.round(((webMedian - ours) / ours) * 100) : 0;
     const what = sell ? "추천가" : "최저가";
     const summary = ours ? (ratio >= 0 ? `웹 중앙값이 ${what}보다 ${ratio}% 높아요` : `웹 중앙값이 ${what}보다 ${-ratio}% 낮아요`) : `판매완료 ${real}건`;
-    return { lo, hi, dots, ours: ours ? X(ours) : null, band: sell && price.sell ? [X(price.sell.low), X(price.sell.high)] : null, webMedian, summary };
+    return { lo, hi, dots, bins, maxCount, X, ours: ours ? X(ours) : null, band: sell && price.sell ? [X(price.sell.low), X(price.sell.high)] : null, webMedian, summary };
   }, [webItems, sell, price, low]);
   const accent = sell ? "text-chip-active" : "text-on-grade-c";
   // 판매글 = 하자 고지 + (문단 띄우고) 택 정보·매력 소개
@@ -134,6 +158,19 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
               fadeTag={data.fadeTag}
               typeLabel={TYPE_KO[item.type] ?? item.type}
               kind={spriteKindOf(item.type, item.line)}
+              back={{
+                brand: item.brand,
+                model: item.line,
+                brandNote: data.cardBack?.brandNote,
+                features: data.cardBack?.features,
+                // 뒷면 기본 정보: 연도·생산국·색·사이즈 (있는 것만)
+                facts: [
+                  { k: "Year", v: item.year || item.era || "" },
+                  { k: "Made in", v: notableOrigin(item.madeIn).replace(/^Made in\s*/, "") },
+                  { k: "Color", v: item.color || "" },
+                  { k: "Size", v: sizeLabel },
+                ].filter((f) => f.v),
+              }}
               stats={{
                 condition: CONDITION[grade.value] ?? grade.value,
                 // 연대는 근거가 있을 때만 (lib/tools/era.ts). 짐작이면 "추정 · 근거"로 표시
@@ -144,6 +181,13 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   : item.line?.toUpperCase().includes("LVC") ? "LVC 복각" : [sizeLabel, notableOrigin(item.madeIn)].filter(Boolean).join(" · ") || "근거 없음",
               }}
             />
+            {/* 12-04: 등급 기준과 카드 색 (접었다 펴기) */}
+            <details className={`${GLASS} group px-md py-sm`}>
+              <summary className="cursor-pointer select-none list-none min-h-[36px] inline-flex items-center gap-xs text-label-md font-bold text-on-surface-variant">
+                <ChevronLeft className="w-3.5 h-3.5 -rotate-90 group-open:rotate-90 transition-transform" aria-hidden />등급 기준 보기
+              </summary>
+              <div className="pt-sm"><GradeGuide compact /></div>
+            </details>
           </section>
 
           <div className="lg:col-span-7 flex flex-col gap-2xl">
@@ -186,6 +230,19 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
 
                 <div className="flex flex-col gap-xs pt-sm border-t border-outline-variant/50">
                   {sell && price.sell?.formula && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· {price.sell.formula}</p>}
+                  {/* 12-04: 상품명이 틀렸으면 고쳐서 시세만 다시 찾기 */}
+                  {onRequery && data.webPending && (
+                    <form className="flex items-center gap-xs pt-xs" onSubmit={(e) => { e.preventDefault(); if (nameDraft.trim()) onRequery(nameDraft); }}>
+                      <label className="sr-only" htmlFor="requery-name">상품명</label>
+                      <input id="requery-name" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} disabled={webLoading} maxLength={60}
+                        placeholder="상품명이 틀렸다면 고쳐 쓰세요 (예: 슈프림 핀업 치노)"
+                        className="flex-1 min-w-0 min-h-[40px] px-sm rounded-[8px] bg-white/80 border border-outline-variant text-body-sm font-bold" />
+                      <button type="submit" disabled={webLoading || !nameDraft.trim()}
+                        className="min-h-[40px] px-md rounded-[8px] bg-primary text-on-primary text-label-md font-bold inline-flex items-center gap-xs shrink-0 disabled:opacity-40">
+                        {webLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden /> : <RefreshCw className="w-3.5 h-3.5" aria-hidden />}다시 조회
+                      </button>
+                    </form>
+                  )}
                   {!sell && low && (<>
                     {low.next.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· 다음으로 싼 판매글: {low.next.map((x, i) => <a key={i} href={x.url} target="_blank" rel="noreferrer" className="underline mr-sm">{x.platform} {won(x.price)}</a>)}</p>}
                     {low.suspicious && <p className="text-label-sm font-bold text-on-grade-c">· 웹 중앙값의 절반도 안 돼요. 다른 모델이거나 상태가 크게 다를 수 있어요</p>}
@@ -196,24 +253,41 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   {!sell && texts.negotiation?.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant">· 협상 포인트: {texts.negotiation.join(", ")}</p>}
                 </div>
 
-                {/* 웹 시세 분포: 날짜 없이도 그린다. 점 = 웹 가격, 띠 = 세컨룩 범위, 세로선 = 세컨룩 추천가 */}
+                {/* 웹 시세 그래프 (12-04 막대그래프): 막대 = 가격대별 판매글 수(판매완료·판매 중), 띠 = 세컨룩 범위, 세로선 = 세컨룩 추천가 */}
                 <div className="pt-sm border-t border-outline-variant/50 flex flex-col gap-sm">
                   <div className="flex items-center justify-between">
-                    <span className="text-label-sm font-bold text-on-surface-muted inline-flex items-center gap-xs"><TrendingUp className="w-3.5 h-3.5" aria-hidden />웹 시세 분포</span>
+                    <span className="text-label-sm font-bold text-on-surface-muted inline-flex items-center gap-xs"><TrendingUp className="w-3.5 h-3.5" aria-hidden />가격대별 판매글 수</span>
                     {dist && <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">웹 {webItems.length}건{sources.web?.sources != null ? (sources.web.loose ? " · 출처 일부 미확인" : " · 검색 출처 확인") : ""} · 중앙값 {won(dist.webMedian)}</span>}
                   </div>
                   <div className="w-full rounded-[8px] bg-white/50 border border-outline-variant/50 px-md py-sm min-h-[96px] flex items-center justify-center">
                     {dist ? (
-                      <svg viewBox="0 0 480 84" className="w-full h-[84px] overflow-visible" role="img" aria-label="웹 시세 분포">
-                        <line x1="0" y1="44" x2="480" y2="44" stroke="#D1D5DF" strokeWidth="2" strokeLinecap="round" />
-                        {dist.band && <rect x={dist.band[0]} y="36" width={Math.max(4, dist.band[1] - dist.band[0])} height="16" rx="8" fill="#4E644D" fillOpacity="0.18" />}
-                        {dist.dots.map((d: { x: number; dy: number; real: boolean }, i: number) => <circle key={i} cx={d.x} cy={44 + d.dy} r="6" fill={d.real ? "#0F6B4A" : "#6D28D9"} stroke="#fff" strokeWidth="2" />)}
+                      <svg viewBox="0 0 480 132" className="w-full h-[132px] overflow-visible" role="img" aria-label="웹 시세 막대그래프">
+                        {/* 가로 기준선 (건수 눈금) */}
+                        {[0.5, 1].map((t) => <line key={t} x1="12" x2="468" y1={100 - t * 72} y2={100 - t * 72} stroke="#E3E6EC" strokeWidth="1" strokeDasharray="3 4" />)}
+                        <text x="8" y="30" fontSize="10" fontWeight="700" fill="#8A909C" textAnchor="end">{dist.maxCount}</text>
+                        {/* 세컨룩 범위 띠 */}
+                        {dist.band && <rect x={dist.band[0]} y="24" width={Math.max(4, dist.band[1] - dist.band[0])} height="76" rx="6" fill="#4E644D" fillOpacity="0.12" />}
+                        {/* 막대: 아래 판매완료(초록) + 위 판매 중(보라) */}
+                        {dist.bins.map((b: { from: number; to: number; real: number; ask: number }, i: number) => {
+                          const slot = 456 / dist.bins.length, x = 12 + i * slot + 5, w = slot - 10;
+                          const hr = (b.real / dist.maxCount) * 72, ha = (b.ask / dist.maxCount) * 72;
+                          return (
+                            <g key={i}>
+                              {b.real > 0 && <rect x={x} y={100 - hr} width={w} height={hr} rx="4" fill="#0F6B4A" />}
+                              {b.ask > 0 && <rect x={x} y={100 - hr - ha} width={w} height={ha} rx="4" fill="#6D28D9" fillOpacity="0.85" />}
+                              {b.real + b.ask > 0 && <text x={x + w / 2} y={100 - hr - ha - 4} fontSize="11" fontWeight="700" fill="#3A404C" textAnchor="middle">{b.real + b.ask}</text>}
+                              <text x={x + w / 2} y="116" fontSize="10" fontWeight="700" fill="#5B6270" textAnchor="middle">{Math.round(b.from / 10000)}~{Math.round(b.to / 10000)}만</text>
+                            </g>
+                          );
+                        })}
+                        <line x1="12" x2="468" y1="100" y2="100" stroke="#C9CED8" strokeWidth="1.5" />
+                        {/* 세컨룩 추천가 / 최저가 세로선 */}
                         {dist.ours != null && (<>
-                          <line x1={dist.ours} y1="22" x2={dist.ours} y2="62" stroke={sell ? "#2B4CC9" : "#B42318"} strokeWidth="3" strokeLinecap="round" />
-                          <text x={dist.ours} y="15" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최저가"} {won(sell ? price.sell?.value : low?.best.price)}</text>
+                          <line x1={dist.ours} y1="18" x2={dist.ours} y2="100" stroke={sell ? "#2B4CC9" : "#B42318"} strokeWidth="2.5" strokeLinecap="round" />
+                          <text x={dist.ours} y="12" textAnchor={dist.ours < 60 ? "start" : dist.ours > 420 ? "end" : "middle"} fontSize="12" fontWeight="700" fill={sell ? "#2B4CC9" : "#B42318"}>{sell ? "추천" : "최저가"} {won(sell ? price.sell?.value : low?.best.price)}</text>
                         </>)}
-                        <text x="0" y="80" fontSize="11" fontWeight="700" fill="#5B6270">{won(dist.lo)}</text>
-                        <text x="480" y="80" fontSize="11" fontWeight="700" fill="#5B6270" textAnchor="end">{won(dist.hi)}</text>
+                        <text x="12" y="130" fontSize="10" fontWeight="700" fill="#8A909C">{won(dist.lo)}</text>
+                        <text x="468" y="130" fontSize="10" fontWeight="700" fill="#8A909C" textAnchor="end">{won(dist.hi)}</text>
                       </svg>
                     ) : (
                       <span className="text-label-sm font-bold text-on-surface-variant text-center inline-flex items-center gap-xs">
@@ -223,8 +297,8 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   </div>
                   {dist && (
                     <div className="flex items-center gap-md flex-wrap text-label-sm font-bold text-on-surface-variant">
-                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-full bg-on-grade-s" />판매완료</span>
-                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-full bg-on-source-ask" />판매 중</span>
+                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-[3px] bg-on-grade-s" />판매완료</span>
+                      <span className="inline-flex items-center gap-xs"><span className="w-2.5 h-2.5 rounded-[3px] bg-on-source-ask" />판매 중</span>
                       {sell && <span className="inline-flex items-center gap-xs"><span className="w-4 h-2.5 rounded-full bg-primary/25" />세컨룩 범위</span>}
                       <span className="ml-auto">{dist.summary}</span>
                     </div>
@@ -349,15 +423,20 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
 
             <article className={`${GLASS} lg:col-span-12 h-full p-lg lg:p-xl flex flex-col gap-md`}>
               <div className="flex items-center justify-between">
-                <h3 className="text-title-md font-bold">웹 시세</h3>
+                <h3 className="text-title-md font-bold">{sell ? "팔 때 시세 근거" : "살 때 시세 근거"}</h3>
                 {webLoading
                   ? <span className="text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Loader2 className="w-3.5 h-3.5 animate-spin text-primary-ink" aria-hidden />웹 시세 찾는 중…</span>
-                  : <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">{sources.web?.items?.length ?? 0}건{sources.web?.dropped ? ` · 출처 불명 ${sources.web.dropped}건 제외` : ""}</span>}
+                  : <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">{basisItems.length}건{sources.web?.dropped ? ` · 출처 불명 ${sources.web.dropped}건 제외` : ""}</span>}
               </div>
-              {sources.web?.items?.map((w: any, i: number) => (
+              {!webLoading && webItems.length > 0 && (
+                <p className="text-label-sm font-bold text-on-surface-variant">{basisNote}</p>
+              )}
+              {basisItems.map((w: any, i: number) => (
                 <div key={i} className="min-h-[44px] flex items-center justify-between gap-sm pt-sm border-t border-outline-variant/60">
                   <div className="flex items-center gap-sm flex-wrap">
                     {w.url ? <a href={w.url} target="_blank" rel="noreferrer" className="text-body-md font-bold underline decoration-outline">{w.platform}</a> : <span className="text-body-md font-bold">{w.platform}</span>}
+                    {!sell && statusUnknown(w) && <span className="px-sm py-xs rounded-[8px] bg-warning-bg text-on-warning text-label-sm font-bold">판매 여부 확인 필요</span>}
+                    {sell && domesticItems.length < 3 && isForeign(w.platform) && fFactor !== 1 && <span className="text-label-sm font-bold text-on-surface-muted">해외 ×{fFactor}</span>}
                     {w.type === "real"
                       ? <span className="px-sm py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden />판매완료</span>
                       : <span className="px-sm py-xs rounded-[8px] bg-source-ask-bg text-on-source-ask inline-flex items-center gap-xs text-label-sm font-bold"><Tag className="w-3.5 h-3.5" aria-hidden />판매 중</span>}
@@ -374,19 +453,18 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   <div className="w-24 h-4 rounded-sm bg-white/60 animate-pulse" />
                 </div>
               )}
-              {!webLoading && (sources.web?.items?.length ?? 0) === 0 && (
-                <p className="pt-sm border-t border-outline-variant/60 text-body-sm font-bold text-on-surface-variant">{data.webPending ? "웹에서 찾은 가격이 없어요" : "실거래가 충분해 웹 시세는 찾지 않았어요"}</p>
+              {!webLoading && basisItems.length === 0 && (
+                <p className="pt-sm border-t border-outline-variant/60 text-body-sm font-bold text-on-surface-variant">{webItems.length === 0 ? (data.fromHistory ? "저장된 기록에는 웹 시세 목록을 보관하지 않아요. 위에서 '다시 조회'를 누르면 새로 찾아요" : data.webPending ? "웹에서 찾은 가격이 없어요" : "실거래가 충분해 웹 시세는 찾지 않았어요") : sell ? "적정가 계산에 쓸 판매글이 없어요" : "지금 살 수 있는 판매글을 찾지 못했어요"}</p>
               )}
-              {/* 구글 검색 추천: 검색 결과를 쓸 때 함께 보여줘야 하는 위젯 (구글이 준 HTML 그대로, 다른 화면과 섞이지 않게 iframe에 격리) */}
-              {sources.web?.entry && (
-                <div className="pt-sm border-t border-outline-variant/60 flex flex-col gap-xs">
-                  <span className="text-label-sm font-bold text-on-surface-variant">이 시세를 찾은 구글 검색</span>
-                  <iframe title="Google 검색 추천" srcDoc={`<base target="_blank">${sources.web.entry}`} sandbox="allow-popups allow-popups-to-escape-sandbox"
-                    style={{ height: 64 * Math.max(1, sources.web.entryCount ?? 1) }} className="w-full border-0 rounded-[8px] bg-transparent" scrolling="no" />
-                </div>
-              )}
+              {/* 구글 검색 추천 위젯은 리포트 맨 아래로 옮김 (12-04) */}
+              {/* 12-04: 검색어는 접어 두고 필요할 때 펼쳐 본다 (구글 검색 추천 위젯은 약관상 항상 보여야 해서 접지 않음) */}
               {sources.web?.queries && (
-                <p className="text-label-sm font-bold text-on-surface-muted break-keep">검색어 · {sources.web.queries.ko} · {sources.web.queries.en} · {sources.web.queries.ja}</p>
+                <details className="group text-label-sm font-bold text-on-surface-muted">
+                  <summary className="cursor-pointer select-none list-none inline-flex items-center gap-xs min-h-[32px] hover:text-on-surface-variant">
+                    <ChevronLeft className="w-3.5 h-3.5 -rotate-90 group-open:rotate-90 transition-transform" aria-hidden />검색어 보기
+                  </summary>
+                  <p className="pt-xs break-keep">한국어 · {sources.web.queries.ko}<br />영어 · {sources.web.queries.en}<br />일본어 · {sources.web.queries.ja}</p>
+                </details>
               )}
             </article>
 
@@ -414,6 +492,16 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
             )}
           </div>
         </section>
+
+        {/* 구글 검색 추천: 구글 검색 결과를 쓸 때 약관상 반드시 표시해야 하는 위젯 (구글이 준 HTML 그대로, iframe에 격리)
+            12-04: 눈에 덜 띄게 리포트 맨 아래에 제목 없이 작게 둔다. 위젯 안 내용·모양은 바꾸지 않는다 */}
+        {sources.web?.entry && (
+          <div className="pt-lg flex flex-col gap-[2px] w-full">
+            <span className="text-[10px] font-bold text-on-surface-muted/80 text-center">시세 검색 출처</span>
+            <iframe title="Google 검색 추천" srcDoc={`<base target="_blank">${sources.web.entry}`} sandbox="allow-popups allow-popups-to-escape-sandbox"
+              style={{ height: 56 * Math.max(1, sources.web.entryCount ?? 1) }} className="w-full border-0 bg-transparent" scrolling="no" />
+          </div>
+        )}
 
         <footer className="pt-md text-center">
           <p className="text-body-sm font-bold text-on-surface-variant tabular-nums">{meta.uploadMs != null ? `사진 올리기 ${(meta.uploadMs / 1000).toFixed(1)}초 · ` : ""}분석 {(meta.inspectMs / 1000).toFixed(1)}초{meta.clientMs != null ? ` · 전체 ${(meta.clientMs / 1000).toFixed(1)}초` : ""}</p>

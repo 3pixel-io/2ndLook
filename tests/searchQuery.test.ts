@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cleanName, broadenQuery, withEra, keyTokens, relevantTitle } from "../lib/tools/searchQuery";
+import { cleanName, broadenQuery, withEra, keyTokens, relevantTitle, shortKo } from "../lib/tools/searchQuery";
 
 describe("cleanName: 상품명 → 검색어", () => {
   it("홍보 문구·기호를 뺀다", () => {
@@ -54,5 +54,17 @@ describe("상품명으로 다른 모델 거르기 (12-04)", () => {
     expect(relevantTitle("LEVIS501 made in usa", ["501"], brands)).toBe(true);
     expect(relevantTitle("챔피온 리버스위브", [], ["Russell", "러셀"])).toBe(false);
     expect(relevantTitle(null, ["501"], brands)).toBe(true); // 상품명을 못 읽었으면 남긴다
+  });
+});
+
+describe("shortKo: 한국어 짧은 검색어 (12-04)", () => {
+  it("품목명을 뺀다", () => {
+    expect(shortKo("슈프림 핀업 치노 팬츠")).toBe("슈프림 핀업 치노");
+    expect(shortKo("리바이스 501 청바지")).toBe("리바이스 501");
+    expect(shortKo("옴므플리세 이세이미야케 플리츠 후드 집업")).toBe("옴므플리세 이세이미야케 플리츠");
+  });
+  it("품목명이 없으면 마지막 단어를 빼고, 두 단어 이하면 그대로", () => {
+    expect(shortKo("슈프림 박스로고 크루넥")).toBe("슈프림 박스로고");
+    expect(shortKo("리바이스 501")).toBe("리바이스 501");
   });
 });

@@ -105,11 +105,15 @@ export function attachSources(list: Extracted[], chunks: GroundingChunk[]) {
     items = valid.filter((x) => platformKey(x.platform) != null).map((x) => toItem(x));
     loose = items.length > 0;
   }
+  const kept = items.length;
   const seen = new Set<string>();
   items = items.filter((x) => { const k = `${x.platform}|${x.price}|${x.url ?? ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const afterDup = items.length;
   if (items.length >= 4) {
     const mid = [...items].map((x) => x.price).sort((a, b) => a - b)[items.length >> 1];
     items = items.filter((x) => x.price >= mid / 3 && x.price <= mid * 3);
   }
-  return { items, loose, dropped: list.length - items.length };
+  // 12-04 진단: 왜 빠졌는지 (가격 없음·이상 / 출처 사이트 불일치 / 중복 / 다른 가격대)
+  const why = { noPrice: list.length - valid.length, noSite: valid.length - kept, dup: kept - afterDup, outlier: afterDup - items.length };
+  return { items, loose, dropped: list.length - items.length, why };
 }
