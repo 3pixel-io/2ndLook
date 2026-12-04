@@ -2,11 +2,12 @@
 
 /* 2ndLook 디자인 토큰 (Stitch 2ndlook_design_system.md 기준) */
 @theme {
-  --color-primary: #4E644D;
+  /* 12-04 메인 컬러: 세이지 그린 → 잉크 블랙 (크림·무신사처럼 패션 리셀 느낌, 팔 때 파랑·살 때 빨강·메달 색이 잘 보이게) */
+  --color-primary: #191F28;
   --color-on-primary: #FFFFFF;
-  --color-primary-soft: #EAF4E5;
-  --color-on-primary-soft: #213521;
-  --color-primary-ink: #374C36;
+  --color-primary-soft: #EEF0F3;
+  --color-on-primary-soft: #191F28;
+  --color-primary-ink: #333D4B;
   --color-surface: #FAFAF7;
   --color-on-surface: #1A1D23;
   --color-surface-container: #FFFFFF;
@@ -71,16 +72,15 @@
 
 /* 다크 모드 영향을 받지 않게 라이트로 고정 */
 :root { color-scheme: light; }
-html, body { background: var(--color-primary-soft); color: var(--color-on-surface); }
-body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* 12-04 가독성: 연녹색 그라데이션 + 반투명 카드 → 토스·애플·네이버처럼 옅은 회색 바탕 + 불투명 흰 카드 (글자와 바탕 대비를 높임) */
+html, body { background: #F2F4F6; color: var(--color-on-surface); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; } /* 한글 본문 자간을 살짝 좁힘 */
 
 /* 글래스 카드 */
 .glass {
-  background: rgb(255 255 255 / 0.45);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgb(255 255 255 / 0.7);
-  box-shadow: 0 8px 32px rgba(26, 29, 35, 0.06);
+  background: #FFFFFF;
+  border: 1px solid #E5E8EB;
+  box-shadow: 0 1px 2px rgba(26, 29, 35, 0.04), 0 4px 16px rgba(26, 29, 35, 0.04);
 }
 
 /* 금속 메달 등급 배지 (S 다이아 / A 금 / B 은 / C 동 / B~C 은동) */
@@ -94,6 +94,36 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
   box-shadow: inset 0 2px 2px rgba(255,255,255,.8), inset 0 -3px 5px rgba(120,53,15,.4), 0 8px 18px rgba(120,53,15,.28), 0 2px 4px rgba(26,29,35,.18); }
 .medal-silver-bronze { background: linear-gradient(135deg, #FFFFFF 0%, #D4DAE3 35%, #DFA074 72%, #A96033 100%); border-color: #F8E7DC; color: #271C16;
   box-shadow: inset 0 2px 2px rgba(255,255,255,.9), inset 0 -3px 5px rgba(120,53,15,.35), 0 8px 18px rgba(90,72,60,.26), 0 2px 4px rgba(26,29,35,.18); }
+/* 12-04 등급 배지를 더 사실적인 금속으로 (배지에만: 기준표·검수 카드 등급·리포트 등급. 카드 테두리(rarity-*)는 그대로)
+   - 테두리: 위는 밝게, 아래는 어둡게 (빛이 위에서 비치는 금속 모서리)
+   - 바탕: 가운데에 강한 반사띠, 아래쪽은 짙게 (금·은·동만. S 다이아는 색 고정이라 바탕은 그대로 두고 모서리·광택만)
+   - 결: 아주 옅은 세로 헤어라인(브러시드 메탈) + 사선 반사광 */
+.badge-metal {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.95), inset 0 -2px 0 rgba(0,0,0,.20),
+    inset 1px 0 0 rgba(255,255,255,.45), inset -1px 0 0 rgba(0,0,0,.10),
+    0 1px 1px rgba(0,0,0,.20), 0 4px 10px rgba(25,31,40,.18);
+}
+.badge-metal::before { content: ""; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: overlay;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.10) 0 1px, rgba(0,0,0,.05) 1px 2px); }
+.badge-metal::after { inset: 0; background:
+  linear-gradient(115deg, transparent 28%, rgba(255,255,255,.70) 42%, rgba(255,255,255,0) 56%),
+  linear-gradient(to bottom, rgba(255,255,255,.40), transparent 48%); }
+.badge-metal.medal-gold { background: linear-gradient(180deg, #FFE79A 0%, #F2C94C 30%, #FFF1BE 50%, #D9A632 66%, #A77714 86%, #E6BE55 100%); border-color: #A77714; }
+.badge-metal.medal-silver { background: linear-gradient(180deg, #F7F9FB 0%, #D5DBE3 30%, #FFFFFF 50%, #B4BCC8 66%, #8A93A2 86%, #D6DBE2 100%); border-color: #7F8897; }
+.badge-metal.medal-bronze { background: linear-gradient(180deg, #F6CFB2 0%, #DB9B6C 30%, #F8D8BF 50%, #C07A4A 66%, #8C4D25 86%, #D69768 100%); border-color: #7E4320; }
+/* 배지 글자 (12-04 v2): 글자도 같은 금속으로 — 배지보다 짙은 같은 금속 그라데이션을 글자 모양으로 채우고(가운데 반사띠까지 맞춤),
+   위쪽 어두운 선·아래쪽 밝은 선으로 메달 표면에 찍어 누른(압인) 느낌. 글자가 따로 얹힌 것처럼 보이지 않게 */
+.badge-metal .medal-emboss { position: relative; z-index: 1;
+  font-family: var(--font-crest), "Times New Roman", serif; font-weight: 900; letter-spacing: 0.02em;
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 0 rgba(255,255,255,.75)) drop-shadow(0 -0.5px 0 rgba(0,0,0,.30)); }
+.badge-metal.medal-gold .medal-emboss { background-image: linear-gradient(180deg, #A5760F 0%, #6E4A02 40%, #B8892A 52%, #7A5205 70%, #5C3D00 100%); }
+.badge-metal.medal-silver .medal-emboss { background-image: linear-gradient(180deg, #6C7584 0%, #3A4250 40%, #7D8696 52%, #444C5A 70%, #2C333E 100%); }
+.badge-metal.medal-bronze .medal-emboss { background-image: linear-gradient(180deg, #96552A 0%, #5A2A0E 40%, #A8653A 52%, #642F10 70%, #42200A 100%); }
+.badge-metal.medal-silver-bronze .medal-emboss { background-image: linear-gradient(180deg, #6A5547 0%, #3A2A20 40%, #7C6252 52%, #433126 70%, #2E211A 100%); }
+.badge-metal.medal-diamond .medal-emboss { background-image: linear-gradient(180deg, #3D76A3 0%, #123A5E 40%, #4F86B0 52%, #1A4468 70%, #0B2A45 100%); }
 .medal-emboss { text-shadow: 0 -1px 0 rgba(255,255,255,.92), 0 1px 1px rgba(255,255,255,.5), 0 2px 3px rgba(0,0,0,.18); }
 
 @keyframes shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
@@ -149,3 +179,22 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 @keyframes item-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2%); } }
 .item-bob { animation: item-bob 2.4s steps(4, end) infinite; }
 @media (prefers-reduced-motion: reduce) { .item-bob { animation: none; } }
+
+/* 12-04 S 보석 배지 효과: 빛이 비스듬히 지나가고, 별이 반짝이고, 후광이 천천히 숨 쉰다 */
+@keyframes gem-sweep { 0% { transform: translateX(0); } 60%, 100% { transform: translateX(150px); } }
+.gem-sweep { animation: gem-sweep 3.2s ease-in-out infinite; }
+@keyframes gem-twinkle { 0%, 100% { transform: scale(0.4); opacity: 0.3; } 50% { transform: scale(1); opacity: 1; } }
+.gem-twinkle { animation: gem-twinkle 1.8s ease-in-out infinite; }
+@keyframes gem-halo { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+.gem-halo { animation: gem-halo 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .gem-sweep, .gem-twinkle, .gem-halo { animation: none; } .gem-sweep { display: none; } }
+
+/* 12-04 A 카드: 더 금속다운 골드 — 밝은 반사띠와 짙은 금색 띠를 번갈아 (광택 금속판). 카드 앞·뒷면에만 적용 */
+.card-face.medal-gold {
+  background: linear-gradient(125deg,
+    #C99A34 0%, #F6DA86 12%, #FFF4C8 20%, #E7B94A 32%, #B98A2A 44%,
+    #F0CF6E 56%, #FFF0B8 64%, #D7A63C 76%, #A97B22 88%, #E9C566 100%);
+  border-color: #FFE9A6;
+  box-shadow: inset 0 2px 1px rgba(255,255,255,.75), inset 0 -3px 6px rgba(110,70,0,.45),
+    0 10px 24px rgba(150,105,10,.35), 0 2px 4px rgba(26,29,35,.20);
+}

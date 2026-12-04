@@ -241,12 +241,12 @@ export default function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-primary/15 via-primary-soft to-info-bg">
+    <main className="min-h-screen bg-[#F2F4F6]">
       {/* 넓은 화면(웹)용 상단 바 (리포트는 자체 상단 바를 쓴다) */}
-      {step !== "report" && <nav className="hidden lg:block border-b border-white/60 bg-white/30 backdrop-blur-lg">
+      {step !== "report" && <nav className="hidden lg:block border-b border-[#E5E8EB] bg-white">
         <div className="max-w-[1120px] mx-auto px-2xl h-[64px] flex items-center justify-between">
           <button onClick={() => setStep("upload")} className="flex items-center gap-sm">
-            <span className="w-8 h-8 rounded-[8px] bg-primary text-on-primary flex items-center justify-center text-label-md font-bold">2L</span>
+            <span className="w-11 h-11 rounded-[10px] bg-primary text-on-primary flex items-center justify-center text-[28px] leading-none font-black tracking-[-0.08em] pr-[2px]">2L</span> {/* 12-04: 로고 글자가 칸을 꽉 채우게 크고 굵게 */}
             <span className="text-title-md font-bold">2ndLook <span className="text-on-surface-variant">세컨룩</span></span>
           </button>
           <span className="text-label-md font-bold text-on-surface-variant">사진 한 번이면 끝나는 중고 의류 검수</span>

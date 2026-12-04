@@ -33,15 +33,26 @@ describe("하자 고지 문구 (세 줄 요약)", () => {
 describe("판매글 소개 (택 정보 + 매력)", () => {
   it("택 정보 한 줄, 문단 띄우고 매력", () => {
     expect(introText({ madeIn: "USA", madeDate: "97년 10월" }, ["무릎 디스가 매력적인 개체입니다", "- 정석 스트레이트핏 501입니다"])).toBe(
-      "Made in USA, 97년 10월\n\n무릎 디스가 매력적인 개체입니다\n정석 스트레이트핏 501입니다");
+      "Made in USA\n\n무릎 디스가 매력적인 개체입니다\n정석 스트레이트핏 501입니다");
   });
   it("택 정보가 없으면 매력만, 둘 다 없으면 빈 문자열", () => {
     expect(introText({}, ["핏이 좋은 개체입니다"])).toBe("핏이 좋은 개체입니다");
     expect(introText({ madeIn: "made in Japan" })).toBe("Made in Japan");
-    expect(introText({ madeIn: "China", madeDate: "2016" }, ["핏이 좋은 개체입니다"])).toBe("2016\n\n핏이 좋은 개체입니다"); // 일반 생산국은 뺀다
+    expect(introText({ madeIn: "China", madeDate: "2016" }, ["핏이 좋은 개체입니다"])).toBe("핏이 좋은 개체입니다"); // 일반 생산국은 빼고, 년도는 넣지 않는다
     expect(introText({ madeIn: "Made in Vietnam" })).toBe("");
     expect(introText({ madeIn: "Mexico" })).toBe("Made in Mexico");
     expect(introText({ madeIn: "Korea" })).toBe("Made in Korea");
     expect(introText({}, [])).toBe("");
+  });
+});
+
+describe("판매글 년도 지우기 (stripYears)", () => {
+  it("년도 표기만 지우고 모델 번호는 남긴다", async () => {
+    const { stripYears } = await import("../lib/tools/texts");
+    expect(stripYears("Made in Japan, 2007")).toBe("Made in Japan");
+    expect(stripYears("2023년 일본 생산의 탄탄한 개체입니다")).toBe("일본 생산의 탄탄한 개체입니다");
+    expect(stripYears("90년대 감성의 LVC 70646입니다")).toBe("감성의 LVC 70646입니다");
+    expect(stripYears("정석 501입니다")).toBe("정석 501입니다");
+    expect(stripYears("2023")).toBe("");
   });
 });

@@ -1,4 +1,5 @@
 // 공통 UI 조각 (Stitch 2ndLook 디자인 기준)
+import { GemBadge, gemKindOf } from "./GemBadge";
 import { AlertCircle, Circle, CircleDot, CircleDashed } from "lucide-react";
 
 export const won = (n?: number | null) => (n == null ? "-" : `${n.toLocaleString("ko-KR")}원`);
@@ -19,13 +20,7 @@ export function SectionTitle({ children, right }: { children: React.ReactNode; r
 /** 금속 메달 등급 배지: S·A 금 / B 은 / C 동 / 범위(B~C 등)는 은동 */
 export function GradeBadge({ range }: { range: string[] }) {
   const label = range.join("~");
-  const g = range[0];
-  const cls = range.length > 1 ? "medal-silver-bronze" : g === "C" ? "medal-bronze" : g === "B" ? "medal-silver" : "medal-gold";
-  return (
-    <span className={`medal ${cls} min-w-[68px] h-[58px] px-md rounded-md inline-flex items-center justify-center`} aria-label={`등급 ${label}`}>
-      <span className="medal-emboss relative text-display-lg font-bold leading-none">{label}</span>
-    </span>
-  );
+  return <GemBadge label={label} kind={gemKindOf(range)} size={64} />;
 }
 
 const SEV: Record<string, { cls: string; icon: React.ReactNode }> = {
@@ -61,13 +56,13 @@ export function UnverifiedChip({ label, onClick }: { label: string; onClick?: ()
 }
 
 export function Segmented<T extends string>({ value, options, onChange, label }: {
-  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string;
+  value: T; options: { value: T; label: string; on?: string; off?: string }[]; onChange: (v: T) => void; label: string; // on/off: 버튼별 색 (12-04 팔 때 파랑·살 때 빨강)
 }) {
   return (
     <div role="tablist" aria-label={label} className="glass grid p-xs rounded-md gap-xs" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map((o) => (
         <button key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
-          className={`min-h-[44px] rounded-[8px] inline-flex items-center justify-center text-label-lg font-bold transition-colors ${value === o.value ? "bg-primary text-on-primary shadow-[0_2px_10px_rgba(78,100,77,0.28)]" : "text-on-surface-variant hover:bg-white/50"}`}>
+          className={`min-h-[44px] rounded-[8px] inline-flex items-center justify-center text-label-lg font-bold transition-colors ${value === o.value ? (o.on ?? "bg-primary text-on-primary shadow-[0_2px_10px_rgba(25,31,40,0.22)]") : (o.off ?? "text-on-surface-variant hover:bg-surface-muted")}`}>
           {o.label}
         </button>
       ))}

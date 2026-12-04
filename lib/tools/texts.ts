@@ -47,10 +47,26 @@ export function notableOrigin(madeIn: string | undefined): string {
   return /^made\s+in/i.test(where) ? where.replace(/^made\s+in/i, "Made in") : `Made in ${where}`;
 }
 
+/** 판매글에서 년도 표기를 지운다 (12-04 판매자 요청: 년도는 자동으로 넣지 않음)
+ *  1997 / 2023년 / 2023년식 / 90s / 90년대 / 97년 / '97 같은 표기만 지우고 501·70646 같은 모델 번호는 그대로 둔다 */
+export function stripYears(text: string): string {
+  return text.split("\n").map((line) => {
+    if (!line.trim()) return line;
+    const out = line
+      .replace(/(?<![\dA-Za-z])(19|20)\d{2}\s*(년식|년도|년대|년|s)?(?![\dA-Za-z])/g, "")
+      .replace(/(?<![\dA-Za-z])\d0\s*(s|년대)(?![A-Za-z])/g, "")
+      .replace(/(?<!\d)\d{2}\s*(년식|년도|년)(?=\s|$|[,.·의에])/g, "")
+      .replace(/(?<![\w])['’]\d{2}(?!\d)/g, "")
+      .replace(/\(\s*\)/g, "").replace(/\s*,\s*(,|$)/g, "$1").replace(/^[\s,·]+/, "").replace(/\s{2,}/g, " ").trimEnd();
+    return out;
+  }).filter((line, i, arr) => line.trim() || (i > 0 && arr[i - 1].trim())).join("\n").trim();
+}
+
 export function introText(item: { madeIn?: string; madeDate?: string }, highlights: string[] = []): string {
   const made = notableOrigin(item.madeIn);
-  const tag = [made, (item.madeDate ?? "").trim()].filter(Boolean).join(", ");
-  const lines = highlights.map((h) => h.trim().replace(/^[-•·]\s*/, "")).filter((h) => h.length >= 4).slice(0, 3);
+  // 12-04 판매자 요청: 년도(madeDate)는 판매글에 자동으로 넣지 않는다 (필요하면 판매자가 직접 쓴다). 생산국만
+  const tag = made;
+  const lines = highlights.map((h) => stripYears(h.trim().replace(/^[-•·]\s*/, ""))).filter((h) => h.length >= 4).slice(0, 3);
   return [tag, lines.join("\n")].filter(Boolean).join("\n\n");
 }
 

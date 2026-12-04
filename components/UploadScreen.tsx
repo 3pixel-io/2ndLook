@@ -148,7 +148,10 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
 
       <section className="flex flex-col gap-sm">
         <h2 className="text-label-md font-bold text-on-surface-muted">검수 목적</h2>
-        <Segmented label="검수 목적" value={mode} onChange={setMode} options={[{ value: "sell", label: "팔 때" }, { value: "buy", label: "살 때" }]} />
+        <Segmented label="검수 목적" value={mode} onChange={setMode} options={[
+          { value: "sell", label: "팔 때", on: "bg-chip-active text-white shadow-[0_2px_10px_rgba(43,76,201,0.28)]", off: "text-on-info hover:bg-info-bg/60" },
+          { value: "buy", label: "살 때", on: "bg-on-grade-c text-white shadow-[0_2px_10px_rgba(180,35,24,0.28)]", off: "text-on-grade-c hover:bg-grade-c-bg/60" },
+        ]} />
         <Card className="!p-md">
           <p className="text-body-sm font-bold text-on-surface-variant flex gap-sm items-start">
             <Sparkles className="w-4 h-4 shrink-0 text-primary mt-0.5" aria-hidden />
@@ -161,7 +164,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
 
       {/* 웹: 오른쪽 칸 안의 버튼 */}
       <button onClick={onStart} disabled={photos.length === 0 || busy}
-        className="hidden lg:block w-full min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(78,100,77,0.35)] disabled:opacity-40">
+        className="hidden lg:block w-full min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(25,31,40,0.25)] disabled:opacity-40">
         {busy ? `사진 정리 중 ${preparing!.done}/${preparing!.total}` : photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
       </button>
       </aside>
@@ -169,7 +172,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       {/* 모바일: 화면 아래 고정 버튼 */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 p-lg bg-gradient-to-t from-primary-soft via-primary-soft/90 to-transparent">
         <button onClick={onStart} disabled={photos.length === 0 || busy}
-          className="w-full max-w-[430px] mx-auto block min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(78,100,77,0.35)] disabled:opacity-40">
+          className="w-full max-w-[430px] mx-auto block min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(25,31,40,0.25)] disabled:opacity-40">
           {busy ? `사진 정리 중 ${preparing!.done}/${preparing!.total}` : photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
         </button>
       </div>

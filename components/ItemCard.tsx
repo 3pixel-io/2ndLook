@@ -1,6 +1,7 @@
 "use client";
 // 아이템 카드: 정면 사진 + 등급·컨디션·판매 수·연대 (12-04: 픽셀 효과는 일단 뺌. 그림 코드는 pixelArt.ts에 남아 있음)
 // - 카드 틀 색 = 컨디션 등급 (S 다이아 / A 금 / B 은 / C 동 / 범위는 확정 전)
+import { GemBadge, gemKindOf } from "./GemBadge";
 import { useRef, useState } from "react";
 import { Calendar, Columns2, Download, RotateCcw, Sparkles } from "lucide-react";
 import type { Photo } from "./UploadScreen";
@@ -11,7 +12,7 @@ export type SpriteKind = "jeans" | "tee" | "hoodie" | "jacket" | "bag" | "shoes"
 const FRAME: Record<string, { frame: string; glow: string; text: string; stops: string[] }> = {
   // ⚠ S 등급 색·반짝임은 확정 (12-04 판매자 요청: 다시 바꾸지 않기). 빛줄기(card-shine)도 S에는 넣지 않는다
   S: { frame: "rarity-diamond", glow: "rgba(64,150,220,0.5)", text: "#0B2A45", stops: ["#F7FCFF", "#BFE6FA", "#8CC8EE", "#D8D4FA"] }, // 12-04: S = 다이아몬드 (하늘색·보랏빛)
-  A: { frame: "medal-gold", glow: "rgba(217,155,38,0.35)", text: "#422800", stops: ["#FFF8DC", "#F4D078", "#D99B26"] },
+  A: { frame: "medal-gold", glow: "rgba(217,155,38,0.35)", text: "#422800", stops: ["#FFF0B8", "#E7B94A", "#B98A2A"] }, // 12-04: 메탈릭 골드
   B: { frame: "medal-silver", glow: "rgba(71,85,105,0.3)", text: "#1E2430", stops: ["#FFFFFF", "#E2E6EC", "#AEB6C4"] },
   C: { frame: "medal-bronze", glow: "rgba(120,53,15,0.3)", text: "#3B1C0A", stops: ["#FCE4D6", "#DFA074", "#A96033"] },
   R: { frame: "medal-silver-bronze", glow: "rgba(90,72,60,0.3)", text: "#271C16", stops: ["#FFFFFF", "#D4DAE3", "#DFA074"] },
@@ -116,7 +117,8 @@ export function ItemCard({ photos, frontPhoto, title, subtitle, grade, fadeTag, 
     const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = `2ndlook_${title.replace(/\s+/g, "_")}.png`; a.click();
   }
 
-  const faceCls = `card-face medal ${r.frame === "rarity-diamond" ? "" : "card-shine card-flow"} ${r.frame} rounded-lg p-md flex flex-col gap-md`;
+  // 12-04: 움직이는 효과(빛줄기·색 흐름)는 A만. S는 자체 다이아 효과, B·C·B~C는 효과 없이 차분하게
+  const faceCls = `card-face medal ${r.frame === "medal-gold" ? "card-shine card-flow" : ""} ${r.frame} rounded-lg p-md flex flex-col gap-md`;
   const btnCls = "min-h-[36px] px-sm rounded-[8px] bg-white/70 text-label-sm font-bold inline-flex items-center gap-xs";
   const viewBtns = (
     <>
@@ -139,18 +141,14 @@ export function ItemCard({ photos, frontPhoto, title, subtitle, grade, fadeTag, 
         <span className="px-sm py-xs rounded-full bg-white/70 text-label-sm font-bold" style={{ color: r.text }}>{typeLabel}</span>
       </div>
 
-      {/* 12-04: 사진 테두리 — 양각(볼록 튀어나온 액자) + 음영(사진은 안쪽으로 살짝 들어간 느낌)
-           액자: 위·왼쪽은 밝게, 아래·오른쪽은 어둡게 / 사진: 안쪽 그림자를 사진 위에 덮어 깊이감
-           사진이 정사각형이 아니면 남는 칸을 같은 사진을 흐리게 깔아 채운다 */}
-      <div className="relative rounded-[18px] p-[6px] bg-gradient-to-br from-white/70 via-white/25 to-black/10 shadow-[inset_2px_2px_2px_rgba(255,255,255,0.9),inset_-2px_-2px_3px_rgba(0,0,0,0.18),0_10px_22px_rgba(26,29,35,0.18),0_2px_4px_rgba(26,29,35,0.12)]">
-        <div className="relative aspect-square w-full rounded-[13px] overflow-hidden bg-white/40">
+      {/* 12-04 v4: 옷 사진 — 테두리 없이 그림자(음영)만. 바깥 그림자로 카드 위에 살짝 뜨고, 안쪽 가장자리 음영으로 깊이감 */}
+      <div className="relative rounded-[14px] shadow-[0_2px_4px_rgba(0,0,0,0.14),0_10px_22px_rgba(26,29,35,0.18)]">
+        <div className="relative aspect-square w-full rounded-[14px] overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#FFFFFF,#ECEEF1)]">
           {front
-            ? <>
-                <img src={front.url} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-60" />
-                <img src={front.url} alt={`${typeLabel} 앞모습`} className="relative w-full h-full object-contain" />
-              </>
+            ? <img src={front.url} alt={`${typeLabel} 앞모습`} className="w-full h-full object-cover" />
             : <div className="w-full h-full flex items-center justify-center text-label-md font-bold text-on-surface-variant">사진 없음</div>}
-          <div aria-hidden className="pointer-events-none absolute inset-0 rounded-[13px] shadow-[inset_0_3px_8px_rgba(0,0,0,0.28),inset_0_-1px_2px_rgba(255,255,255,0.45)]" />
+          {/* 안쪽 가장자리 음영 (선 없이 그림자만) */}
+          <div aria-hidden className="pointer-events-none absolute inset-0 rounded-[14px] shadow-[inset_0_2px_10px_rgba(0,0,0,0.22),inset_0_-2px_6px_rgba(0,0,0,0.10)]" />
         </div>
       </div>
 
@@ -159,9 +157,8 @@ export function ItemCard({ photos, frontPhoto, title, subtitle, grade, fadeTag, 
           <p className="text-headline-md font-bold truncate" style={{ color: r.text }}>{title}</p>
           {subtitle && <p className="text-label-sm font-bold opacity-75 truncate" style={{ color: r.text }}>{subtitle}</p>}
         </div>
-        <span className={`medal ${r.frame === "rarity-diamond" ? "medal-diamond" : r.frame} min-w-[60px] h-[52px] px-sm rounded-md inline-flex items-center justify-center shrink-0`}>
-          <span className="medal-emboss relative text-headline-lg font-bold leading-none">{grade.range.join("~")}</span>
-        </span>
+        {/* 12-04: 등급 배지 = 각진 보석 + 흰 동전 (멤버십 등급 배지 느낌) */}
+        <GemBadge label={grade.range.join("~")} kind={gemKindOf(grade.range)} size={54} />
       </div>
 
       <div className="relative grid grid-cols-2 gap-xs">
