@@ -1,7 +1,7 @@
 "use client";
-// 화면 1: 업로드 (카테고리 칩 → 촬영 가이드 → 사진 추가 → 팔 때/살 때 → 검수 시작)
-import { useRef } from "react";
-import { Camera, Check, ImagePlus, Sparkles, X } from "lucide-react";
+// 화면 1: 업로드 (카테고리 칩 → 상품명 → 사진 한 번에 여러 장 → 팔 때/살 때 → 검수 시작)
+// 12-04: 부위별 칸을 없애고 찍을 부위는 안내 문구로만 보여준다. 어느 사진이 무엇인지는 AI가 분류한다(photoViews)
+import { ImagePlus, Sparkles, X } from "lucide-react";
 import { Card, Segmented } from "./ui";
 
 export type Category = "auto" | "top" | "bottom" | "outer" | "bag" | "shoes";
@@ -30,13 +30,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
   photos: Photo[]; addPhotos: (files: File[], slot?: string) => void; removePhoto: (id: string) => void;
   mode: Mode; setMode: (m: Mode) => void; onStart: () => void; error: string;
 }) {
-  const slotInput = useRef<HTMLInputElement>(null);
-  const multiInput = useRef<HTMLInputElement>(null);
-  const pendingSlot = useRef<string | undefined>(undefined);
   const guide = GUIDE[category];
-  const filled = guide.filter((g) => photos.some((p) => p.slot === g)).length;
-  const extras = photos.filter((p) => !p.slot || !guide.includes(p.slot));
-
   return (
     <div className="flex flex-col gap-2xl pb-[120px] lg:pb-3xl lg:grid lg:grid-cols-12 lg:items-start">
       <div className="flex flex-col gap-2xl lg:col-span-7">
@@ -67,51 +61,40 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       </section>
 
       <section className="flex flex-col gap-sm">
-        <div className="flex items-center justify-between">
-          <h2 className="text-label-md font-bold text-on-surface-muted">촬영 가이드</h2>
-          <span className="text-label-sm font-bold text-primary-ink tabular-nums">{filled} / 6장 채워짐</span>
+        <h2 className="text-label-md font-bold text-on-surface-muted">이렇게 찍어 주세요</h2>
+        <div className="flex flex-wrap gap-xs">
+          {guide.map((g) => (
+            <span key={g} className="px-md py-xs rounded-full bg-white/60 border border-white/80 text-label-md font-bold text-on-surface">{g}</span>
+          ))}
         </div>
-        <p className="text-label-sm font-bold text-on-surface-variant">칸을 다 채우지 않아도 검수할 수 있어요. 채울수록 정확해져요</p>
-        <div className="grid grid-cols-3 gap-sm">
-          {guide.map((g) => {
-            const p = photos.find((x) => x.slot === g);
-            return (
-              <div key={g} className="relative">
-                <button type="button" onClick={() => { pendingSlot.current = g; slotInput.current?.click(); }}
-                  className="glass w-full aspect-square rounded-[8px] overflow-hidden flex flex-col items-center justify-center gap-xs text-on-surface-variant">
-                  {p ? <img src={p.url} alt={g} className="absolute inset-0 w-full h-full object-cover" /> : <Camera className="w-5 h-5" aria-hidden />}
-                  <span className={`relative text-label-sm font-bold ${p ? "mt-auto mb-xs px-xs rounded bg-white/80 text-on-surface" : ""}`}>{g}</span>
-                  {p && <span className="absolute top-xs left-xs w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center"><Check className="w-3 h-3" /></span>}
-                </button>
-                {p && <button aria-label={`${g} 사진 빼기`} onClick={() => removePhoto(p.id)} className="absolute top-xs right-xs w-6 h-6 rounded-full bg-black/50 text-white flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>}
-              </div>
-            );
-          })}
-        </div>
-        <input ref={slotInput} type="file" accept="image/*" className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) addPhotos([f], pendingSlot.current); e.target.value = ""; }} />
+        <ul className="text-label-sm font-bold text-on-surface-variant flex flex-col gap-xs list-disc pl-lg">
+          <li>순서·이름은 신경 쓰지 않아도 돼요. 어느 사진이 어디인지 AI가 알아서 나눠요</li>
+          <li>앞모습은 옷 전체가 나오게 펼쳐서, 택은 글씨가 보이게 가까이</li>
+          <li>다 못 찍어도 검수돼요. 안 보인 부위는 검수 뒤에 체크리스트로 물어봐요</li>
+        </ul>
       </section>
       </div>
 
       <aside className="flex flex-col gap-2xl lg:col-span-5 lg:sticky lg:top-xl lg:pt-lg">
 
       <section className="flex flex-col gap-sm">
-        <button type="button" onClick={() => multiInput.current?.click()} disabled={photos.length >= MAX_PHOTOS}
-          className="glass min-h-[64px] rounded-md flex items-center justify-center gap-sm text-primary-ink disabled:opacity-50">
-          <ImagePlus className="w-5 h-5" aria-hidden />
+        {/* 큰 업로드 칸 = 파일 선택 칸을 감싼 label: 휴대폰·카카오톡 브라우저에서도 앨범·카메라가 바로 열리고 여러 장을 한 번에 고를 수 있다 */}
+        <label className={`glass min-h-[96px] rounded-md border-2 border-dashed border-primary/40 flex items-center justify-center gap-sm text-primary-ink ${photos.length >= MAX_PHOTOS ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}>
+          <input type="file" accept="image/*" multiple className="sr-only" disabled={photos.length >= MAX_PHOTOS}
+            onChange={(e) => { addPhotos(Array.from<File>(e.target.files ?? []).slice(0, MAX_PHOTOS - photos.length)); e.target.value = ""; }} />
+          <ImagePlus className="w-6 h-6" aria-hidden />
           <span className="flex flex-col items-start">
-            <span className="text-label-lg font-bold">사진 추가하기</span>
-            <span className="text-label-sm font-bold text-on-surface-variant">권장 6장, 최대 10장 · 지금 {photos.length}장</span>
+            <span className="text-label-lg font-bold">{photos.length ? "사진 더 올리기" : "사진 올리기"}</span>
+            <span className="text-label-sm font-bold text-on-surface-variant">여러 장 한 번에 · 권장 6장, 최대 {MAX_PHOTOS}장 · 지금 {photos.length}장</span>
           </span>
-        </button>
-        <input ref={multiInput} type="file" accept="image/*" multiple className="hidden"
-          onChange={(e) => { addPhotos(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-        {extras.length > 0 && (
-          <div className="flex gap-sm overflow-x-auto pb-xs">
-            {extras.map((p) => (
-              <div key={p.id} className="relative w-16 h-16 shrink-0 rounded-[8px] overflow-hidden">
-                <img src={p.url} alt="추가 사진" className="w-full h-full object-cover" />
-                <button aria-label="사진 빼기" onClick={() => removePhoto(p.id)} className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/50 text-white flex items-center justify-center"><X className="w-3 h-3" /></button>
+        </label>
+        {photos.length > 0 && (
+          <div className="grid grid-cols-4 gap-sm">
+            {photos.map((p, i) => (
+              <div key={p.id} className="relative aspect-square rounded-[8px] overflow-hidden glass">
+                <img src={p.url} alt={`사진 ${i + 1}`} className="w-full h-full object-cover" />
+                <span className="absolute bottom-0.5 left-0.5 px-xs rounded bg-black/55 text-white text-[11px] font-bold tabular-nums">{i + 1}</span>
+                <button type="button" aria-label={`사진 ${i + 1} 빼기`} onClick={() => removePhoto(p.id)} className="absolute top-0.5 right-0.5 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
               </div>
             ))}
           </div>

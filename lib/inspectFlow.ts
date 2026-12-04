@@ -2,10 +2,10 @@
 import { inspectPhotos, type PhotoInput } from "./gemini/inspect";
 import { gradeRule } from "./tools/gradeRule";
 import { priceLookup, normalizeLine } from "./tools/priceLookup";
-import { normalizeEra } from "./tools/era";
+import { exactYear, normalizeEra } from "./tools/era";
 import { frontPhotoOf } from "./tools/frontPhoto";
 import { priceCalc, webPriceInput, type PriceInput } from "./tools/priceCalc";
-import { disclosureText, negotiationPoints } from "./tools/texts";
+import { disclosureText, introText, negotiationPoints } from "./tools/texts";
 import { loadTrades } from "./data/loadTrades";
 import type { FadeTag } from "./types";
 
@@ -18,6 +18,9 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
   if (category) r.item.type = category as typeof r.item.type; // 사용자가 고른 종류가 우선
   r.item.line = normalizeLine(r.item.brand, r.item.line);      // 일반 리바이스는 3자리(517), LVC만 5자리
   Object.assign(r.item, normalizeEra(r.item.era, r.item.eraBasis)); // 연대는 90s 형식, 근거 없으면 비움
+  const tagYear = exactYear(r.item.madeDate);                     // 택에 찍힌 생산 연월 → 연도만
+  if (tagYear && !(r.item as any).year && (!r.item.era || r.item.era === `${tagYear.slice(2, 3)}0s`)) (r.item as any).year = tagYear;
+  r.item.madeDate = (r.item as any).year ?? "";  // 판매글에도 "2014"처럼 숫자만
 
   const fade = r.fadeTag === "none" ? null : (r.fadeTag as FadeTag);
   // 하자와 무관한 '미확인'(실측·택·소재 등)은 등급 범위를 넓히지 않게 걸러서 안내로만 돌린다
@@ -42,7 +45,12 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
   console.log(`[inspect] 검수 ${insp.ms}ms (${insp.model}) · 웹 ${needWeb ? "나중에(화면에서)" : "건너뜀"} · 장부 참고 ${real.count}건(${real.level})`);
 
   // 웹 시세가 오기 전의 빈 입력 (가격 없음). 도착하면 webPriceInput으로 다시 만든다
-  const priceInput: PriceInput = webPriceInput([], { verified: false, gradeRange: grade.range, category: real.category, unverified: r.unverified });
+  // 같은 모델(LOT·모델 번호) 실거래 3건 이상이면 기준점으로 (12-04 D안). 브랜드 평균은 참고만
+  const ledger = (real.level === "lot" || real.level === "line") && real.median != null ? { count: real.count, median: real.median, level: real.level } : null;
+  // 첫 화면은 웹 시세가 올 때까지 가격을 비워 둔다 (장부 가격 → 웹 반반 가격으로 바뀌어 보이면 오히려 흔들려 보임). 장부는 입력에 실어 두고 /api/web-price가 쓴다
+  const priceInput: PriceInput = needWeb
+    ? { ...webPriceInput([], { verified: false, gradeRange: grade.range, category: real.category, unverified: r.unverified }), ledger }
+    : webPriceInput([], { verified: false, gradeRange: grade.range, category: real.category, unverified: r.unverified, ledger });
   const price = priceCalc(priceInput);
 
   // 점검: 규칙과 맞지 않는 부분은 warnings로 (가격 경고는 웹 시세가 도착한 뒤에 붙는다)
@@ -63,8 +71,9 @@ export async function runInspection(photos: PhotoInput[], opts: { web?: boolean;
       web: web ? { median: web.median, items: web.items, sources: web.sources, dropped: web.dropped, loose: web.loose } : null,
     },
     texts: { disclosure: disclosureText(grade.value, r.defects, fade, r.unverified), negotiation: negotiationPoints(r.defects) },
+    intro: introText(r.item, r.highlights), // 판매글 소개(택 정보 + 매력). 체크리스트로 등급이 바뀌어도 그대로
     // 웹 시세가 도착하면 /api/web-price가 이 입력으로 가격·게이지를 다시 계산한다
-    webPending: needWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, name: opts.name, priceInput } : null,
+    webPending: needWeb ? { brand: r.item.brand, line: r.item.line, color: r.item.color, name: opts.name, era: r.item.era || undefined, year: (r.item as any).year || undefined, type: r.item.type, queries: r.searchQueries, priceInput } : null, // era: 검색어에 연대 반영
     priceInput, // 체크리스트 확정(/api/confirm) 때 다시 계산하는 입력
     meta: { model: insp.model, inspectMs: insp.ms, webMs, totalMs: Date.now() - t0, tokens: insp.tokens },
     warnings,

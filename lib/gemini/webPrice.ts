@@ -5,13 +5,29 @@
 // 약관(Google Cloud 서비스 약관 20(k)): 결과는 질문한 사용자 화면에만, 저장·캐시·클릭 추적 금지
 import { gemini, isRetryable, sleep } from "./client";
 import { attachSources, median as mid, type GroundingChunk } from "../tools/webVerify";
-import { cleanName } from "../tools/searchQuery";
+import { broadenQuery, cleanName, keyTokens, relevantTitle, withEra } from "../tools/searchQuery";
 import { parseListings, type GroundingSupport } from "../tools/webParse";
+import { ebaySearch, type EbayResult } from "../tools/ebay";
 
 export interface WebPrice { price: number; type: "real" | "ask"; platform: string; url?: string; date?: string | null } // date: 판매완료일 또는 등록일 (YYYY-MM-DD)
 
 const MODEL_TEXT = () => process.env.GEMINI_MODEL_TEXT || "gemini-3.5-flash";
-const EXTRACT_MS = 10000; // ② 정리 단계에 남겨 둘 시간
+/** 할당량 초과(429)·붐빔(503)이면 기다리지 않고 바로 다음 모델로 (12-04: 검수·번역·검색 3개가 동시에 몰리면 429가 자주 남) */
+const textModels = () => [MODEL_TEXT(), ...(process.env.GEMINI_MODEL_FALLBACKS || "gemini-3.7-flash").split(",").map((s: string) => s.trim()).filter(Boolean)]
+  .filter((m, i, a) => a.indexOf(m) === i && !/3\.6/.test(m)); // 3.6은 이 프로젝트에서 404
+async function genText(req: { contents: any; config: any }, label: string): Promise<any> {
+  let last: unknown;
+  for (const model of textModels()) {
+    try { return await gemini().models.generateContent({ model, ...req }); }
+    catch (e) {
+      last = e;
+      if (!isRetryable(e) && !/\b404\b|NOT_FOUND/.test(String((e as any)?.message))) throw e;
+      console.warn(`[web] ${label} ${model} 실패(${String((e as any)?.message ?? e).match(/\b(429|503|500|404)\b/)?.[1] ?? "?"}) → 다음 모델`);
+    }
+  }
+  throw last;
+}
+// (12-04) EXTRACT_MS 삭제: 정리는 코드로 즉시 끝나고, AI 정리는 남은 시간이 4초 넘을 때만
 
 const withTimeout = <T>(p: Promise<T>, ms: number, label: string) =>
   new Promise<T>((resolve, reject) => {
@@ -19,21 +35,73 @@ const withTimeout = <T>(p: Promise<T>, ms: number, label: string) =>
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
 
-/** ① 검색: 판매글을 글로 나열 */
-async function searchStep(query: string, ms: number) {
-  // 속도(12-03): 검색 횟수를 3번 이내로 묶고(11~21번 → 3번), 답을 정해진 한 줄 형식으로 받아 코드로 바로 읽는다
-  const prompt = `구글 검색으로 "${query}" 판매글을 찾아라. 검색은 3번 이내로 한다: ① "${query}" ② "${query} 판매완료" ③ 필요하면 영어로 eBay sold.
-번개장터, 후루츠패밀리, 당근, 크림, eBay 같은 중고 거래 페이지를 우선하고, 가능하면 8개 이상 찾는다.
-설명 없이 판매글마다 정확히 이 형식으로 한 줄씩만 적는다:
+export interface Queries { ko: string; en: string; ja: string }
+
+/** ⓪ 검색어 번역 (12-04): 한글로만 찾으면 결과가 적어서 한·영·일 세 가지로 찾는다. 검색 없이 1~2초 */
+const TYPE_HINT: Record<string, string> = { top: "상의", bottom: "하의", outer: "아우터", shoes: "신발", bag: "가방" };
+
+export async function translateQuery(base: string, ms = 6000, type?: string): Promise<Queries> {
+  const fallback = { ko: base, en: base, ja: base };
+  const prompt = `중고 의류 검색어를 한국어, 영어, 일본어로 바꾼다. 각 나라 중고 시장 판매글 제목에서 실제로 쓰는 표기로 쓴다.
+- 브랜드: 예) Issey Miyake → 이세이 미야케 / Issey Miyake / イッセイミヤケ, Levi's → 리바이스 / Levi's / リーバイス
+- 모델 번호·품번(501, ML-P01 등)은 그대로 둔다
+- 색 이름은 빼고(판매글 제목에 색을 잘 안 씀), 대신 품목명을 하나 넣는다: 예) 청바지 / jeans / ジーンズ, 후드티 / hoodie / パーカー. 검색어에 이미 품목이 드러나 있으면 넣지 않는다
+- 설명·따옴표 없이 검색어만
+${type && TYPE_HINT[type] ? `옷 종류: ${TYPE_HINT[type]}\n` : ""}검색어: ${base}`;
+  const call = (thinking: boolean) => withTimeout(genText({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: {
+      responseMimeType: "application/json", temperature: 0, seed: 42,
+      responseSchema: { type: "OBJECT", properties: { ko: { type: "STRING" }, en: { type: "STRING" }, ja: { type: "STRING" } }, required: ["ko", "en", "ja"] },
+      ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+    } as any,
+  }, "번역"), ms, "번역");
+  try {
+    let res: any;
+    try { res = await call(true); } catch (e) { if (/thinking/i.test(String((e as any)?.message ?? e))) res = await call(false); else throw e; }
+    const j = JSON.parse(res.text ?? "{}");
+    const pick = (x: unknown) => (typeof x === "string" && x.trim() ? x.replace(/"/g, "").trim().slice(0, 60) : "");
+    return { ko: pick(j.ko) || base, en: pick(j.en) || base, ja: pick(j.ja) || base };
+  } catch (e) {
+    console.warn(`[web] 번역 실패 → 원래 검색어로: ${String((e as any)?.message ?? e).slice(0, 100)}`);
+    return fallback;
+  }
+}
+
+type Lang = "ko" | "en" | "ja";
+// 12-04: 세 언어를 한 요청에 몰면 검색이 47초+ 걸려 시간 초과 → 언어별로 따로, 동시에 보낸다 (가장 느린 하나만큼만 걸림)
+// 12-04: 사이트를 지정해 검색 (블로그·쇼핑몰이 섞여 출처 확인에서 버려지는 걸 줄인다)
+const SITES: Record<Lang, string[]> = {
+  ko: ["bunjang.co.kr", "fruitsfamily.com", "daangn.com", "kream.co.kr"],
+  en: ["ebay.com", "grailed.com", "depop.com", "poshmark.com"],
+  ja: ["jp.mercari.com", "fril.jp", "auctions.yahoo.co.jp", "2ndstreet.jp"],
+};
+const LANG: Record<Lang, { suffix: string; sites: string; example: string }> = {
+  ko: { suffix: "중고", sites: "번개장터, 후루츠패밀리, 당근, 크림", example: "번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32" },
+  en: { suffix: "used", sites: "eBay, Grailed, Depop, Poshmark", example: "eBay | $65 | 판매완료 | 2026-11-02 | Levi's 501 USA 32x32" },
+  ja: { suffix: "中古", sites: "メルカリ, ラクマ, ヤフオク, 2nd STREET", example: "メルカリ | 8,500円 | 판매중 | - | リーバイス 501 USA" },
+};
+
+/** ① 검색: 한 언어의 판매글을 글로 나열 */
+async function searchStep(query: string, lang: Lang, ms: number, alt?: string) {
+  const L = LANG[lang];
+  const site = (q: string) => `${q} (${SITES[lang].map((d) => `site:${d}`).join(" OR ")})`;
+  // ② alt가 있으면 같은 사이트에서 다른 표기로 한 번 더 (예: 한국 사이트를 영문 모델명 → 한글 표기 순서로)
+  const second = alt && alt !== query ? site(alt) : `${query} ${L.suffix}`;
+  const prompt = `구글 검색으로 이 옷의 중고 판매글을 찾아라. 검색은 2번 이내로 한다:
+① ${site(query)}
+② 판매글이 4개 미만이면: ${second}
+${L.sites} 같은 중고 거래 페이지의 판매글만 적는다 (블로그·뉴스·새상품 쇼핑몰은 뺀다).
+설명 없이 판매글마다 정확히 이 형식으로 한 줄씩만 적는다 (가격은 페이지에 나온 통화 그대로):
 플랫폼 | 가격 | 판매완료 또는 판매중 | 날짜(YYYY-MM-DD, 없으면 -) | 상품명
-예: 번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32
-검색 결과에서 본 것만 적고 기억으로 쓰지 않는다. 다른 모델이나 다른 품목은 빼고, 최대 12줄. 못 찾으면 "없음"이라고만 적는다.`;
+예: ${L.example}
+검색 결과에서 본 것만 적고 기억으로 쓰지 않는다. 다른 모델이나 다른 품목은 빼고, 최대 8줄. 못 찾으면 "없음"이라고만 적는다.`;
   let thinking = process.env.WEB_THINKING_LEVEL ?? "low"; // 검색 단계는 빠르게
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const config: any = { tools: [{ googleSearch: {} }], temperature: 1.0 };
+      const config: any = { tools: [{ googleSearch: {} }], temperature: 0, seed: 42 }; // 12-04: 무작위성 끄기 (같은 옷이면 같은 검색어·같은 판매글을 고르게)
       if (thinking && thinking !== "off") config.thinkingConfig = { thinkingLevel: thinking };
-      const res: any = await withTimeout(gemini().models.generateContent({ model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }], config }), ms, "검색");
+      const res: any = await withTimeout(genText({ contents: [{ role: "user", parts: [{ text: prompt }] }], config }, `검색 ${lang}`), ms, `검색 ${lang}`);
       const gm = res.candidates?.[0]?.groundingMetadata ?? {};
       // entry = 구글 검색 추천(Search Suggestions) HTML. 약관상 검색 결과와 함께 그대로 보여줘야 한다
       return { text: String(res.text ?? ""), chunks: (gm.groundingChunks ?? []) as GroundingChunk[], supports: (gm.groundingSupports ?? []) as GroundingSupport[], queries: (gm.webSearchQueries ?? []) as string[], entry: (gm.searchEntryPoint?.renderedContent ?? null) as string | null };
@@ -56,6 +124,7 @@ async function extractStep(text: string, chunks: GroundingChunk[], ms: number) {
 - platform: 번개장터, 후루츠패밀리, 당근, 크림, eBay 등
 - date: 답변에 날짜가 있으면 "YYYY-MM-DD", 없으면 null
 - source: 그 판매글이 나온 '출처 목록'의 번호. 확실하지 않으면 null
+- title: 판매글 상품명 (없으면 null)
 
 검색 답변:
 ${text.slice(0, 6000)}
@@ -68,41 +137,124 @@ ${list}`;
       type: "OBJECT",
       properties: {
         price: { type: "NUMBER" }, type: { type: "STRING", enum: ["real", "ask"] }, platform: { type: "STRING" },
-        date: { type: "STRING", nullable: true }, source: { type: "INTEGER", nullable: true },
+        date: { type: "STRING", nullable: true }, source: { type: "INTEGER", nullable: true }, title: { type: "STRING", nullable: true },
       },
       required: ["price", "type", "platform"],
     },
   };
   // 정리는 형식만 맞추는 일이라 생각을 짧게 (12-03: 기본값이면 9초 → low로 단축). 모델이 설정을 모르면 빼고 다시
-  const call = (thinking: boolean) => withTimeout(gemini().models.generateContent({
-    model: MODEL_TEXT(), contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: { responseMimeType: "application/json", responseSchema: schema, temperature: 0, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } as any,
-  }), ms, "정리");
+  const call = (thinking: boolean) => withTimeout(genText({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: { responseMimeType: "application/json", responseSchema: schema, temperature: 0, seed: 42, ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } as any,
+  }, "정리"), ms, "정리");
   let res: any;
   try { res = await call(true); } catch (e) { if (/thinking/i.test(String((e as any)?.message ?? e))) res = await call(false); else throw e; }
   try { return JSON.parse(res.text ?? "[]") as any[]; } catch { return []; }
 }
 
-export async function webPrice(q: { brand: string; line: string; color?: string; type?: string; name?: string }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 20000)): Promise<{ items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean; entry: string | null } | null> {
+const EARLY_MS = Number(process.env.WEB_EARLY_MS ?? 12000); // 이 시간이 지나면 다 끝나지 않아도 계산 시작 (12-04)
+const EARLY_ITEMS = 5;                                       // 단, 판매글이 이만큼은 모였을 때
+
+type WebResult = { items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean; entry: string | null; entryCount?: number; queries?: Queries; ebay?: EbayResult | null };
+
+export async function webPrice(q: { brand: string; line: string; color?: string; type?: string; name?: string; era?: string; year?: string; queries?: Queries }, timeoutMs = Number(process.env.WEB_PRICE_TIMEOUT_MS ?? 20000)): Promise<WebResult | null> {
   // 판매자가 상품명을 적었으면 그걸 검색어 중심으로 (브랜드가 빠져 있으면 앞에 붙임)
   const named = q.name ? cleanName(q.name) : "";
   const withBrand = named && q.brand && !named.toLowerCase().includes(q.brand.toLowerCase().split(" ")[0]) ? `${q.brand} ${named}` : named;
-  const query = (withBrand || [q.brand, q.line, q.color].filter(Boolean).join(" ")) + " 중고";
+  const base = withBrand || [q.brand, q.line].filter(Boolean).join(" "); // 12-04: 색은 뺀다 (판매글 제목에 색을 잘 안 씀 → 결과가 줄어듦)
   const t0 = Date.now();
-  try {
-    const s = await searchStep(query, Math.max(5000, timeoutMs - EXTRACT_MS));
+  console.log(`[web] 시작 "${base}"`);
+  /** 한 언어: 검색 → 코드로 읽기(형식 안 지켰으면 AI 정리) → 구글 출처 붙이기 */
+  const one = async (query: string, lang: Lang, budget: number, alt?: string) => {
+    const t = Date.now();
+    const s = await searchStep(query, lang, Math.max(5000, budget - 3000), alt); // 12-04: 정리는 거의 코드로 즉시 끝나서 검색에 시간을 더 준다 (한국어 검색이 20초에 자주 잘림)
     const t1 = Date.now();
-    console.log(`[web] ① 검색 "${query}" ${t1 - t0}ms · 검색어 ${s.queries.length}개 · 출처 ${s.chunks.length}개 · 답변 ${s.text.length}자`);
-    if (/^\s*없음\s*$/.test(s.text) || !s.text.trim()) return { items: [], median: null, sources: s.chunks.length, dropped: 0, loose: false, entry: s.entry };
-    // ② 정리: 먼저 코드로 읽는다(즉시). 형식을 안 지켜 2건 미만이면 그때만 AI 정리로
-    let raw = parseListings(s.text, s.supports);
+    let raw = /^\s*없음\s*$/.test(s.text) || !s.text.trim() ? [] : parseListings(s.text, s.supports);
     let how = "코드";
-    if (raw.length < 2) { raw = await extractStep(s.text, s.chunks, Math.max(3000, timeoutMs - (t1 - t0))); how = "AI"; }
+    // AI 정리는 구글 출처가 있을 때만, 최대 6초 (12-04: 출처 0개면 어차피 '출처 미확인'이고, 429가 겹치면 18초까지 걸림)
+    if (raw.length < 2 && s.chunks.length > 0 && s.text.trim() && !/^\s*없음\s*$/.test(s.text) && budget - (t1 - t) > 4000) { raw = await extractStep(s.text, s.chunks, Math.min(6000, budget - (t1 - t))).catch(() => raw); how = "AI"; }
+    // 상품명으로 다른 모델·다른 브랜드 거르기
+    const before = raw.length;
+    raw = raw.filter((x) => relevantTitle(x.title, keys, brands));
     const v = attachSources(raw, s.chunks);
-    console.log(`[web] ② 정리(${how}) ${Date.now() - t1}ms · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : " (출처 확인)"}`);
-    return { items: v.items, median: mid(v.items.map((x) => x.price)), sources: s.chunks.length, dropped: v.dropped, loose: v.loose, entry: s.entry };
-  } catch (e) {
-    console.warn(`[web] 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)} → 웹 시세 없이 진행`);
-    return null;
-  }
+    console.log(`[web] ① ${lang} "${query}"${alt && alt !== query ? ` (+ "${alt}")` : ""} 검색 ${t1 - t}ms · 출처 ${s.chunks.length}개 · 정리(${how}) ${Date.now() - t1}ms · 다른 모델 ${before - raw.length}건 제외 · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : ""}`);
+    return { ...v, sources: s.chunks.length, entry: s.entry };
+  };
+  /** 세 언어 동시에. 하나가 시간 초과·실패해도 나머지 결과는 쓴다 */
+  const all = async (qs: Queries, budget: number): Promise<WebResult | null> => {
+    const langs: Lang[] = ["ko", "en", "ja"]; // 번역이 실패해 검색어가 같아도 언어별로 찾는 사이트가 달라서 셋 다
+    // 언어마다 그 나라 표기로 그 나라 사이트를 찾는다 (12-04 11:03 실행 기준: 일본어 표기로 일본 사이트를 찾았을 때 같은 제품이 정확히 나옴)
+    // 한국 사이트는 한글 표기로 찾고, 모자라면 영문 모델명으로 한 번 더
+    const run = (l: Lang) => (l === "ko" ? one(qs.ko, l, budget, qs.en) : one(qs[l], l, budget));
+    // 12-04 속도: 가장 느린 언어를 끝까지 기다리지 않는다. 12초가 지났고 두 언어 이상 끝나 판매글이 5건 이상이면 바로 계산
+    //            (늦게 끝난 언어의 결과는 쓰지 않고 버린다 — 저장하지 않으므로 구글 약관과도 무관)
+    type R = Awaited<ReturnType<typeof one>>;
+    const res: (R | null | undefined)[] = langs.map(() => undefined); // undefined = 아직, null = 실패
+    const tStart = Date.now();
+    await new Promise<void>((resolve) => {
+      let pending = langs.length;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const check = () => {
+        const done = res.filter((r) => r !== undefined);
+        const n = done.reduce((k, r) => k + (r ? r.items.length : 0), 0);
+        if (pending === 0 || (Date.now() - tStart >= EARLY_MS && done.length >= 2 && n >= EARLY_ITEMS)) {
+          if (timer) clearTimeout(timer);
+          if (pending > 0) console.log(`[web] ${langs.filter((_, i) => res[i] === undefined).join("·")} 기다리지 않고 진행 (${Date.now() - tStart}ms · 판매글 ${n}건 확보)`);
+          resolve();
+        }
+      };
+      langs.forEach((l, i) => run(l)
+        .then((v) => { res[i] = v; }, (e) => { res[i] = null; console.warn(`[web] ${l} 실패: ${String((e as any)?.message ?? e).slice(0, 100)}`); })
+        .finally(() => { pending--; check(); }));
+      timer = setTimeout(check, EARLY_MS);
+    });
+    const ok = res.filter((r): r is R => !!r);
+    if (!ok.length) return null;
+    const seen = new Set<string>();
+    let items = ok.flatMap((r) => r.items as WebPrice[]).filter((x) => { const k = `${x.platform}|${x.price}|${x.url ?? ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    if (items.length >= 4) { // 언어별 결과를 합친 뒤 다시 한 번 이상치 제거
+      const m = [...items].map((x) => x.price).sort((a, b) => a - b)[items.length >> 1];
+      items = items.filter((x) => x.price >= m / 3 && x.price <= m * 3);
+    }
+    const entries = ok.map((r) => r.entry).filter(Boolean) as string[];
+    return {
+      items, median: mid(items.map((x) => x.price)), sources: ok.reduce((n, r) => n + r.sources, 0),
+      dropped: ok.reduce((n, r) => n + r.dropped, 0), loose: items.length > 0 && ok.every((r) => r.loose || !r.items.length),
+      entry: entries.length ? entries.join("") : null, entryCount: entries.length,
+    };
+  };
+  // ⓪ 번역 → 구글 검색(한·영·일 동시)과 eBay(영문)를 동시에
+  // 검수 단계에서 받은 한·영·일 검색어가 있으면 번역 호출을 건너뛴다 (12-04: 번역이 429·시간 초과로 자주 실패, 2~6초 절약)
+  const fromInspect = q.queries && q.queries.ko?.trim() && q.queries.en?.trim() && q.queries.ja?.trim() ? q.queries : null;
+  const plain = fromInspect ?? (await translateQuery(base, 8000, q.type));
+  // 관련성 판단 기준: 모델 번호(501 등), 없으면 브랜드(한·영·일 검색어의 첫 단어)
+  const keys = keyTokens(`${q.line} ${named}`);
+  const brands = [q.brand, plain.ko, plain.en, plain.ja].map((x) => (x ?? "").split(/\s+/)[0]).filter(Boolean);
+  const qs = withEra(plain, q.era, q.year); // 택으로 정한 연대(90s)를 언어별로 붙인다 (1999년 이후 옷은 안 붙임)
+  console.log(`[web] ⓪ ${fromInspect ? "검수 검색어" : "번역"} ${Date.now() - t0}ms · ko="${qs.ko}" en="${qs.en}" ja="${qs.ja}"`);
+  const ebayP = ebaySearch(qs.en, q.brand, 8000);
+  const SEARCH_MS = Number(process.env.WEB_SEARCH_MS ?? 35000); // 언어 하나당 상한 (검색 약 32초 + 정리)
+  const google = async (): Promise<WebResult | null> => {
+    try {
+      const first = await all(qs, Math.min(SEARCH_MS, timeoutMs - (Date.now() - t0)));
+      // 0건이면 모델 코드·색을 뺀 넓은 검색어로 한 번 더 (남은 시간이 15초 이상일 때만)
+      // 넓힌 검색어에는 연대를 빼고(연대 표기가 없는 판매글이 많음) 모델 코드·색도 뺀다
+      const broad: Queries = { ko: broadenQuery(plain.ko) || plain.ko, en: broadenQuery(plain.en) || plain.en, ja: broadenQuery(plain.ja) || plain.ja };
+      const changed = broad.ko !== qs.ko || broad.en !== qs.en || broad.ja !== qs.ja;
+      const left = timeoutMs - (Date.now() - t0);
+      if ((!first || first.items.length === 0) && changed && left >= 15000) {
+        console.log(`[web] 결과 없음 → 넓혀서 다시 검색`);
+        const second = await all(broad, Math.min(SEARCH_MS, left));
+        return second?.items.length ? second : first ?? second;
+      }
+      return first;
+    } catch (e) {
+      console.warn(`[web] 실패 ${Date.now() - t0}ms: ${String((e as any)?.message ?? e).slice(0, 150)} → 웹 시세 없이 진행`);
+      return null;
+    }
+  };
+  const [g, ebay] = await Promise.all([google(), ebayP]);
+  if (!g && !ebay) return null;
+  // eBay는 약관상 다른 시세와 섞지 않는다: items(적정가 계산용)에는 넣지 않고 따로 붙여 보낸다
+  return { ...(g ?? { items: [], median: null, sources: 0, dropped: 0, loose: false, entry: null }), queries: qs, ebay };
 }

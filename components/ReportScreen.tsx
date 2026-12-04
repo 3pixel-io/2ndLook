@@ -10,6 +10,7 @@ import { Gauge, won } from "./ui";
 import { ItemCard, CONDITION, spriteKindOf } from "./ItemCard";
 import { CheckList } from "./CheckList";
 import { lowestAsk } from "../lib/tools/lowestPrice";
+import { notableOrigin } from "../lib/tools/texts";
 import type { Mode, Photo } from "./UploadScreen";
 
 const TYPE_KO: Record<string, string> = { top: "상의", bottom: "하의", outer: "아우터", bag: "가방", shoes: "신발", other: "기타" };
@@ -63,7 +64,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
   const dist = useMemo(() => {
     const ps = webItems.map((w: any) => w.price).filter((x: number) => x > 0);
     if (!ps.length) return null;
-    const ours = sell ? price.sell?.value : low?.best.price;
+    const ours = sell ? (price.sell?.rangeOnly ? undefined : price.sell?.value) : low?.best.price; // 범위만 보여줄 때는 '추천' 점을 찍지 않는다
     const all = [...ps, ...(ours ? [ours] : []), ...(sell && price.sell ? [price.sell.low, price.sell.high] : [])];
     const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo);
     const X = (v: number) => 12 + ((v - lo) / span) * 456;
@@ -81,15 +82,17 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
     return { lo, hi, dots, ours: ours ? X(ours) : null, band: sell && price.sell ? [X(price.sell.low), X(price.sell.high)] : null, webMedian, summary };
   }, [webItems, sell, price, low]);
   const accent = sell ? "text-chip-active" : "text-on-grade-c";
-  const disclosureLines: string[] = String(texts.disclosure ?? "").split("\n").filter(Boolean);
+  // 판매글 = 하자 고지 + (문단 띄우고) 택 정보·매력 소개
+  const listing = [texts.disclosure, data.intro].filter((x) => String(x ?? "").trim()).join("\n\n");
+  const disclosureLines: string[] = listing.split("\n");
 
   const copy = async () => {
-    try { await navigator.clipboard.writeText(texts.disclosure); } catch { /* 무시 */ }
+    try { await navigator.clipboard.writeText(listing); } catch { /* 무시 */ }
     setCopied(true); setTimeout(() => setCopied(false), 1800);
   };
   const share = async () => {
     // 공유에는 웹 시세에서 나온 가격·링크를 넣지 않는다 (구글 검색 결과는 질문한 사용자 화면에만: Google Cloud 서비스 약관 20(k))
-    const text = `[2ndLook 검수] ${item.brand} ${item.line} · 등급 ${grade.range.join("~")}\n\n${texts.disclosure}`;
+    const text = `[2ndLook 검수] ${item.brand} ${item.line} · 등급 ${grade.range.join("~")}\n\n${listing}`;
     try {
       if (navigator.share) await navigator.share({ title: "2ndLook 검수 리포트", text });
       else { await navigator.clipboard.writeText(text); setShared(true); setTimeout(() => setShared(false), 1800); }
@@ -133,13 +136,12 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
               kind={spriteKindOf(item.type, item.line)}
               stats={{
                 condition: CONDITION[grade.value] ?? grade.value,
-                sales: `${sources.real.count}건`,
-                salesSub: sources.real.level === "lot" ? "같은 LOT" : sources.real.level === "line" ? "같은 모델" : "브랜드",
                 // 연대는 근거가 있을 때만 (lib/tools/era.ts). 짐작이면 "추정 · 근거"로 표시
-                year: item.era || "-",
-                yearSub: item.era
+                // 택으로 연도가 확인되면 "2014"만, 아니면 연대(90s)와 근거
+                year: item.year || item.era || "-",
+                yearSub: item.year ? "택 확인" : item.era
                   ? `${item.eraEstimated ? "추정 · " : ""}${item.eraBasis}`
-                  : item.line?.toUpperCase().includes("LVC") ? "LVC 복각" : [sizeLabel, item.madeIn].filter(Boolean).join(" · ") || "근거 없음",
+                  : item.line?.toUpperCase().includes("LVC") ? "LVC 복각" : [sizeLabel, notableOrigin(item.madeIn)].filter(Boolean).join(" · ") || "근거 없음",
               }}
             />
           </section>
@@ -160,12 +162,12 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   <div className="flex flex-col gap-xs">
                     <span className={`text-label-md font-bold ${accent}`}>{sell ? "적정 판매가" : "지금 살 수 있는 최저가"}</span>
                     {sell || !low
-                      ? <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? won(price.sell?.value) : "-"}</p>
+                      ? <p className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent}`}>{sell ? (price.sell?.rangeOnly ? `${won(price.sell.low).replace("원", "")}~${won(price.sell.high)}` : won(price.sell?.value)) : "-"}</p>
                       : <a href={low.best.url} target="_blank" rel="noreferrer" className={`text-[28px] leading-[34px] tracking-[-0.7px] font-bold tabular-nums ${accent} underline decoration-2 underline-offset-4`}>
                           {won(low.best.price)} <span className="text-title-md align-middle">{low.best.platform}</span>
                         </a>}
                     <p className="text-body-md font-bold text-on-surface-variant tabular-nums">
-                      {sell ? (price.sell ? `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}` : webLoading ? "웹 시세를 찾는 중이에요 (20~40초)" : "웹에서 시세를 찾지 못했어요")
+                      {sell ? (price.sell ? (price.sell.rangeOnly ? "판매글이 적어 범위로 보여드려요" : `${won(price.sell.low).replace("원", "")} ~ ${won(price.sell.high)}`) : webLoading ? "웹 시세를 찾는 중이에요 (20~40초)" : "웹에서 시세를 찾지 못했어요")
                         : low ? [low.vsMedian != null && low.vsMedian < 0 ? `웹 중앙값 ${won(low.median)}보다 ${-low.vsMedian}% 싸요` : `웹 중앙값 ${won(low.median)}`, low.verdict ? `내 등급 적정가 기준 ${low.verdict}` : ""].filter(Boolean).join(" · ")
                         : webLoading ? "웹 시세를 찾는 중이에요" : "지금 판매 중인 글을 찾지 못했어요"}
                     </p>
@@ -324,7 +326,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
             </div>
             <div className="rounded-md bg-white/60 border border-outline-variant/60 border-l-4 border-l-primary px-lg lg:px-xl py-lg">
               <div className="text-body-md font-bold leading-[1.8] flex flex-col gap-xs max-w-[72ch]">
-                {disclosureLines.map((l, i) => <p key={i}>{l}</p>)}
+                {disclosureLines.map((l, i) => l.trim() ? <p key={i}>{l}</p> : <div key={i} className="h-sm" aria-hidden />)}
               </div>
             </div>
             <div className="flex items-center justify-between gap-sm flex-wrap pt-sm border-t border-outline-variant/50">
@@ -333,7 +335,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                 <span className="px-sm py-xs rounded-full bg-white/70 border border-outline-variant/70 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Check className="w-3 h-3 text-primary-ink" aria-hidden /> 하자 {defects.length}건 반영</span>
                 {unverified.length > 0 && <span className="px-sm py-xs rounded-full bg-white/70 border border-outline-variant/70 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><Check className="w-3 h-3 text-primary-ink" aria-hidden /> 미확인 부위 안내</span>}
               </div>
-              <span className="text-label-sm font-bold text-on-surface-muted tabular-nums">공백 포함 {String(texts.disclosure ?? "").length}자</span>
+              <span className="text-label-sm font-bold text-on-surface-muted tabular-nums">공백 포함 {listing.length}자</span>
             </div>
           </div>
           <p className="text-body-sm font-bold text-on-surface-variant px-xs">최종 확인과 고지 책임은 판매자에게 있어요</p>
@@ -395,10 +397,36 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                 <div className="pt-sm border-t border-outline-variant/60 flex flex-col gap-xs">
                   <span className="text-label-sm font-bold text-on-surface-variant">이 시세를 찾은 구글 검색</span>
                   <iframe title="Google 검색 추천" srcDoc={`<base target="_blank">${sources.web.entry}`} sandbox="allow-popups allow-popups-to-escape-sandbox"
-                    className="w-full h-[64px] border-0 rounded-[8px] bg-transparent" scrolling="no" />
+                    style={{ height: 64 * Math.max(1, sources.web.entryCount ?? 1) }} className="w-full border-0 rounded-[8px] bg-transparent" scrolling="no" />
                 </div>
               )}
+              {sources.web?.queries && (
+                <p className="text-label-sm font-bold text-on-surface-muted break-keep">검색어 · {sources.web.queries.ko} · {sources.web.queries.en} · {sources.web.queries.ja}</p>
+              )}
             </article>
+
+            {/* eBay 해외 판매중 (eBay 공식 API). 약관상 다른 시세와 섞지 않고 따로 보여주며, 적정가 계산에는 넣지 않는다 */}
+            {!webLoading && sources.web?.ebay && (
+              <article className={`${GLASS} lg:col-span-12 h-full p-lg lg:p-xl flex flex-col gap-md`}>
+                <div className="flex items-center justify-between gap-sm flex-wrap">
+                  <h3 className="text-title-md font-bold">eBay 해외 판매중</h3>
+                  <span className="text-label-sm font-bold text-on-surface-variant tabular-nums">{sources.web.ebay.items?.length ?? 0}건{sources.web.ebay.median != null ? ` · 중앙값 약 ${won(sources.web.ebay.median)}` : ""}</span>
+                </div>
+                {(sources.web.ebay.items?.length ?? 0) === 0 && (
+                  <p className="pt-sm border-t border-outline-variant/60 text-body-sm font-bold text-on-surface-variant">eBay에서 같은 상품을 못 찾았어요</p>
+                )}
+                {sources.web.ebay.items?.map((e: any, i: number) => (
+                  <div key={i} className="min-h-[44px] flex items-center justify-between gap-sm pt-sm border-t border-outline-variant/60">
+                    <a href={e.url} target="_blank" rel="noreferrer" className="text-body-md font-bold underline decoration-outline min-w-0 truncate">{e.title}</a>
+                    <span className="flex items-center gap-sm shrink-0">
+                      <span className="text-body-sm font-bold text-on-surface-variant tabular-nums">{e.amount}</span>
+                      <span className="text-title-md font-bold tabular-nums">≈{won(e.price)}</span>
+                    </span>
+                  </div>
+                ))}
+                <p className="text-label-sm font-bold text-on-surface-muted">eBay 실시간 판매중 가격(1달러 ≈ 1,400원, 배송비 제외)이에요. 참고용이라 세컨룩 적정가 계산에는 넣지 않았어요</p>
+              </article>
+            )}
           </div>
         </section>
 

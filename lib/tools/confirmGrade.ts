@@ -45,8 +45,7 @@ export function confirmGrade(q: ConfirmInput) {
   const priceInput: PriceInput = { ...q.priceInput, gradeRange: grade.range, unverified: remaining, webMedian };
   const price = priceCalc(priceInput);
 
-  let disclosure = disclosureText(grade.value, defects, q.fadeTag, remaining);
-  if (clean.length) disclosure += `\n${clean.join(", ")} 하자 없음`;
+  const disclosure = disclosureText(grade.value, defects, q.fadeTag, remaining, clean);
 
   const warnings = [...price.warnings];
   if (answered.length) warnings.push(`사진이 아니라 판매자 체크로 확정한 부위: ${answered.join(", ")}`);

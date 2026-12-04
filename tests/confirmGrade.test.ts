@@ -11,7 +11,7 @@ describe("confirmGrade: 체크리스트로 등급 확정", () => {
     expect(r.grade.range).toEqual(["B"]);
     expect(r.unverified).toEqual([]);
     expect(r.price.score.parts.graded).toBe(1);
-    expect(r.texts.disclosure).toContain("가랑이 안쪽 하자 없음");
+    expect(r.texts.disclosure).not.toContain("가랑이 안쪽"); // 확인된 부위는 따로 적지 않는다 (요약만)
     expect(r.texts.disclosure).not.toContain("판매자");
     expect(r.warnings.some((w) => w.includes("판매자 체크"))).toBe(true);
   });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceCalc, confidenceOf, confidenceScore, arrivalPrice, webPriceInput } from "../lib/tools/priceCalc";
+import { priceCalc, confidenceOf, confidenceScore, arrivalPrice, webPriceInput, roundWeb, isDomestic } from "../lib/tools/priceCalc";
 
 describe("priceCalc: PRD 8장 리포트 예시", () => {
   // 그 외 카테고리 기준 (배수 B 0.85)
@@ -117,6 +117,20 @@ describe("priceCalc: 살 때 = 지금 시세 기준 + 게이지 보정 (12-03)",
   });
 });
 
+describe("웹 가격 흔들림 줄이기 (12-04)", () => {
+  const ask = (price: number) => ({ price, type: "ask" as const });
+  it("반올림: 10만원 이하 5천원, 그 위 1만원", () => {
+    expect(roundWeb(87000)).toBe(85000);
+    expect(roundWeb(88000)).toBe(90000);
+    expect(roundWeb(134000)).toBe(130000);
+  });
+  it("판매글 한두 개가 바뀌어도 적정가가 같다", () => {
+    const a = priceCalc(webPriceInput([ask(90000), ask(95000), ask(100000), ask(105000), ask(110000), ask(300000)], { verified: true, gradeRange: ["A"], category: null }));
+    const b = priceCalc(webPriceInput([ask(88000), ask(95000), ask(100000), ask(105000), ask(112000), ask(40000)], { verified: true, gradeRange: ["A"], category: null }));
+    expect(a.sell?.value).toBe(b.sell?.value);
+  });
+});
+
 describe("팔 때 = 웹 시세 기준 (12-03)", () => {
   const ask = (price: number) => ({ price, type: "ask" as const });
   const sold = (price: number) => ({ price, type: "real" as const });
@@ -124,16 +138,20 @@ describe("팔 때 = 웹 시세 기준 (12-03)", () => {
     const input = webPriceInput([sold(80000), sold(90000), sold(100000), ask(150000)], { verified: true, gradeRange: ["B"], category: null });
     expect(input.baseSource).toBe("web-sold");
     const r = priceCalc(input);
-    expect(r.sell?.value).toBe(77000); // 90,000 × 0.85 = 76,500 → 77,000
-    expect(r.sell?.formula).toContain("웹 판매완료 3건 중앙값");
+    // 판매완료 80·90·100 + 판매 중 150×0.9=135 → 중앙값 95,000 × B 0.85 = 80,750 → 80,000
+    expect(r.sell?.value).toBe(80000);
+    expect(r.sell?.rangeOnly).toBe(true); // 웹 4건 → 범위로만
+    expect(r.sell?.formula).toContain("판매완료 3 · 판매 중 1×0.9");
     expect(r.score.parts.match).toBe(2);
   });
   it("판매완료가 부족하면 판매 중 중앙값 × 호가 보정 0.9", () => {
     const input = webPriceInput([ask(100000), ask(110000), ask(120000), ask(130000), ask(140000)], { verified: true, gradeRange: ["A"], category: null });
     expect(input.baseSource).toBe("web-ask");
     const r = priceCalc(input);
-    expect(r.sell?.value).toBe(108000); // 120,000 × 0.9 × A 1.0
-    expect(r.warnings.some((x) => x.includes("판매 중 가격을 10% 낮춰"))).toBe(true);
+    expect(r.sell?.value).toBe(110000); // 양 끝 빼고 [11,12,13]만 → 120,000 × 0.9 = 108,000 → 1만원 단위 110,000
+    expect(r.sell?.rangeOnly).toBe(false);
+    expect(r.sell?.formula).toContain("양 끝 2건 제외");
+    expect(r.warnings.some((x) => x.includes("10% 낮춰"))).toBe(true);
     expect(r.score.parts.match).toBe(1);
   });
   it("웹 시세가 없으면 가격을 내지 않는다", () => {
@@ -145,3 +163,55 @@ describe("팔 때 = 웹 시세 기준 (12-03)", () => {
   });
 });
 
+
+describe("웹 적정가 보정 A·B·C (12-04, 슈프림 핀업 치노 사례)", () => {
+  const it8 = [
+    { price: 230356, type: "ask" as const, platform: "번개장터" }, { price: 210000, type: "ask" as const, platform: "eBay" },
+    { price: 140000, type: "ask" as const, platform: "Poshmark" }, { price: 245000, type: "ask" as const, platform: "Poshmark" },
+    { price: 93800, type: "ask" as const, platform: "Poshmark" }, { price: 288000, type: "real" as const, platform: "ラクマ" },
+    { price: 313200, type: "real" as const, platform: "ラクマ" }, { price: 141300, type: "real" as const, platform: "ラクマ" },
+  ];
+  it("A. 판매완료·판매 중을 같이 써서 판매완료 3건에 끌려가지 않는다 (예전 330,000원 → 230,000원)", () => {
+    const r = priceCalc(webPriceInput(it8, { verified: true, gradeRange: ["S"], category: null }));
+    expect(r.sell?.value).toBe(230000); // 중앙값 198,160 × S 1.15
+  });
+  it("B. 국내 판매글이 3건 이상이면 국내만", () => {
+    const items = [...it8, { price: 200000, type: "ask" as const, platform: "후루츠패밀리" }, { price: 220000, type: "real" as const, platform: "번개장터" }];
+    const input = webPriceInput(items, { verified: true, gradeRange: ["A"], category: null });
+    expect(input.web?.domesticOnly).toBe(true);
+    expect(input.web?.count).toBe(3);
+    expect(priceCalc(input).warnings.some((x) => x.includes("해외 가격 7건"))).toBe(true);
+    expect(isDomestic("eBay")).toBe(false);
+    expect(isDomestic("당근")).toBe(true);
+  });
+  it("C. 가격이 넓게 퍼져 있으면 게이지 한 칸 감점", () => {
+    const tight = [100, 105, 110, 115].map((k) => ({ price: k * 1000, type: "real" as const }));
+    const wide = [60, 80, 140, 200].map((k) => ({ price: k * 1000, type: "real" as const })); // 하위 25% 75,000 · 상위 25% 155,000
+    const a = priceCalc(webPriceInput(tight, { verified: true, gradeRange: ["A"], category: null }));
+    const b = priceCalc(webPriceInput(wide, { verified: true, gradeRange: ["A"], category: null }));
+    expect(a.score.score).toBe(4);
+    expect(b.score.score).toBe(3);
+    expect(b.score.reasons.some((x) => x.includes("가격 차이가 커요"))).toBe(true);
+  });
+});
+
+describe("내 같은 모델 실거래를 기준점으로 (12-04 D안)", () => {
+  const sold = (k: number) => ({ price: k * 1000, type: "real" as const });
+  const ledger = { count: 4, median: 222600, level: "line" as const };
+  it("웹과 반반: 웹이 흔들려도 적정가는 절반만 움직인다", () => {
+    const o = { verified: true, gradeRange: ["A"] as ("A")[], category: null, ledger };
+    const lo = priceCalc(webPriceInput([180, 180, 180].map(sold), o)).sell!.value;
+    const hi = priceCalc(webPriceInput([260, 260, 260].map(sold), o)).sell!.value;
+    expect([lo, hi]).toEqual([200000, 240000]); // 웹만이면 180,000 ↔ 260,000
+    expect(priceCalc(webPriceInput([180, 180, 180].map(sold), o)).sell!.formula).toContain("내 실거래 4건");
+  });
+  it("3건 미만이면 쓰지 않는다", () => {
+    const r = priceCalc(webPriceInput([180, 180, 180].map(sold), { verified: true, gradeRange: ["A"], category: null, ledger: { ...ledger, count: 2 } }));
+    expect(r.sell!.value).toBe(180000);
+  });
+  it("웹이 0건이면 장부만으로", () => {
+    const input = webPriceInput([], { verified: false, gradeRange: ["A"], category: null, ledger });
+    expect(input.baseSource).toBe("real");
+    expect(priceCalc(input).sell!.value).toBe(220000);
+  });
+});

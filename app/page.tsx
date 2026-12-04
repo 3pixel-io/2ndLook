@@ -29,12 +29,20 @@ async function shrink(file: Blob): Promise<Blob> {
     c.toBlob((b) => r(b ?? file), "image/jpeg", q);
   });
   let out = file;
-  for (const [max, q] of [[1600, 0.82], [1600, 0.7], [1280, 0.7], [1024, 0.65]] as const) {
-    out = await toJpeg(max, q);
-    if (out.size <= PHOTO_TARGET) break;
+  try {
+    for (const [max, q] of [[1600, 0.82], [1600, 0.7], [1280, 0.7], [1024, 0.65]] as const) {
+      out = await toJpeg(max, q);
+      if (out.size <= PHOTO_TARGET) break;
+    }
+  } finally {
+    if ("close" in src && typeof (src as ImageBitmap).close === "function") (src as ImageBitmap).close(); // 큰 원본을 바로 메모리에서 내린다
   }
   return out;
 }
+
+// 사진 id: crypto.randomUUID는 https·최신 브라우저에서만 있어서(내부망 http 접속·구형 폰이면 없음) 없으면 대신 만든다
+const uid = () => (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+  ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
 export default function Home() {
   const [step, setStep] = useState<"upload" | "progress" | "check" | "report">("upload");
@@ -51,13 +59,31 @@ export default function Home() {
   useEffect(() => { latest.current = data; }, [data]);
 
   async function addPhotos(files: File[], slot?: string) {
-    const shrunk = await Promise.all(files.map(async (f) => ({ id: crypto.randomUUID(), file: await shrink(f), url: URL.createObjectURL(f), slot })));
-    setPhotos((ps) => {
-      const rest = slot ? ps.filter((p) => p.slot !== slot) : ps; // 같은 칸이면 교체
-      return [...rest, ...shrunk].slice(0, MAX_PHOTOS);
-    });
+    if (!files.length) return;
+    try {
+      // 휴대폰 메모리 (12-04 튕김 해결): 한 장씩 차례로 줄이고, 화면에도 원본이 아니라 줄인 사진을 쓴다
+      // (원본 1,200만~4,800만 화소 여러 장을 동시에 풀거나 화면에 띄우면 아이폰 사파리가 탭을 다시 불러온다)
+      // 줄이기에 실패한 사진은 원본으로 (한 장 실패로 전체가 안 들어가는 일이 없게)
+      const shrunk: Photo[] = [];
+      for (const f of files) {
+        const small = await shrink(f).catch(() => f as Blob);
+        shrunk.push({ id: uid(), file: small, url: URL.createObjectURL(small), slot });
+      }
+      setError("");
+      setPhotos((ps) => {
+        const rest = slot ? ps.filter((p) => p.slot !== slot) : ps; // 같은 칸이면 교체
+        return [...rest, ...shrunk].slice(0, MAX_PHOTOS);
+      });
+    } catch (e: any) {
+      console.error("[addPhotos]", e);
+      setError(`사진을 넣지 못했어요: ${e?.message ?? e}. 다른 브라우저(크롬·사파리)로 열어 보세요`);
+    }
   }
-  const removePhoto = (id: string) => setPhotos((ps) => ps.filter((p) => p.id !== id));
+  const removePhoto = (id: string) => setPhotos((ps) => {
+    const gone = ps.find((p) => p.id === id);
+    if (gone) URL.revokeObjectURL(gone.url); // 뺀 사진은 메모리에서도 내린다
+    return ps.filter((p) => p.id !== id);
+  });
 
   async function loadWeb(pending: any) {
     setWebLoading(true);
@@ -130,7 +156,8 @@ export default function Home() {
   async function addAndReinspect(file: File) {
     setAdding(true);
     try {
-      const p: Photo = { id: crypto.randomUUID(), file: await shrink(file), url: URL.createObjectURL(file), slot: "추가" };
+      const small = await shrink(file).catch(() => file as Blob);
+      const p: Photo = { id: uid(), file: small, url: URL.createObjectURL(small), slot: "추가" };
       const list = [...photos.slice(0, MAX_PHOTOS - 1), p];
       setPhotos(list);
       const json = await inspect(list);

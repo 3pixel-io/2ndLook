@@ -5,9 +5,9 @@ import type { Extracted } from "./webVerify";
 
 export interface GroundingSupport { segment?: { text?: string }; groundingChunkIndices?: number[] }
 
-const USD = 1400, JPY100 = 900; // 환산: 1달러 = 1,400원, 100엔 = 900원
+export const USD = 1400, JPY100 = 900; // 환산: 1달러 = 1,400원, 100엔 = 900원
 
-/** 한 줄에서 가격(원) 읽기: "85,000원", "8.5만원", "$45", "45달러", "¥3,000", "3000엔" */
+/** 한 줄에서 가격(원) 읽기: "85,000원", "8.5만원", "$45", "45달러", "¥3,000", "3000엔", "3,000円" */
 export function priceOf(line: string): number | null {
   const s = line.replace(/\s+/g, " ");
   let m = s.match(/(\d+(?:\.\d+)?)\s*만\s*(\d[\d,]*)?\s*원/);
@@ -16,7 +16,7 @@ export function priceOf(line: string): number | null {
   if (m) return Number(m[1].replace(/,/g, ""));
   m = s.match(/(?:US\s*)?\$\s*(\d[\d,]*(?:\.\d+)?)/i) ?? s.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:달러|USD)/i);
   if (m) return Math.round(Number(m[1].replace(/,/g, "")) * USD);
-  m = s.match(/[¥￥]\s*(\d[\d,]*)/) ?? s.match(/(\d[\d,]*)\s*(?:엔|JPY)/i);
+  m = s.match(/[¥￥]\s*(\d[\d,]*)/) ?? s.match(/(\d[\d,]*)\s*(?:엔|円|JPY)/i);
   if (m) return Math.round((Number(m[1].replace(/,/g, "")) / 100) * JPY100);
   return null;
 }
@@ -35,7 +35,7 @@ export function parseListings(text: string, supports: GroundingSupport[] = []): 
     const price = priceOf(line);
     if (price == null) continue;
     const platform = line.split(/\s*[|/]\s*/)[0].replace(/[[\]()]/g, "").trim().slice(0, 20);
-    const type = /판매\s*완료|거래\s*완료|\bsold\b|낙찰/i.test(line) ? "real" : "ask";
+    const type = /판매\s*완료|거래\s*완료|\bsold\b|낙찰|売り?切れ|落札|取引完了/i.test(line) ? "real" : "ask";
     // 이 줄과 겹치는 구글 출처 문장의 첫 출처 번호
     let source: number | null = null;
     for (const sp of supports) {
@@ -43,7 +43,9 @@ export function parseListings(text: string, supports: GroundingSupport[] = []): 
       if (seg.length < 6 || !sp.groundingChunkIndices?.length) continue;
       if (line.includes(seg.slice(0, 24)) || seg.includes(line.slice(0, 24))) { source = sp.groundingChunkIndices[0]; break; }
     }
-    out.push({ price, type, platform, date: dateOf(line), source });
+    const cols = line.split(/\s*\|\s*/);
+    const title = cols.length >= 5 ? cols.slice(4).join(" ").trim() || null : null; // 5번째 칸 = 상품명
+    out.push({ price, type, platform, date: dateOf(line), source, title });
   }
   return out;
 }

@@ -7,3 +7,44 @@ export function cleanName(name: string): string {
     .replace(/[!~★☆♥*#@/|]+/g, " ")
     .replace(/\s+/g, " ").trim();
 }
+
+/** 연대를 언어별 검색어에 붙인다 (12-04): 택으로 90s가 나왔으면 한국어·영어 "90s" / 일본어 "90年代"로 찾아야 같은 시대 판매글과 가격이 맞는다
+ *  이미 연대가 들어 있으면 그대로 */
+export function withEra(q: { ko: string; en: string; ja: string }, era: string | undefined, year?: string) {
+  const m = (era ?? "").match(/^(\d)0s$/);
+  if (!m) return q;
+  // 1999년 이후 옷은 붙이지 않는다 (00s·10s·20s, 또는 택 연도 1999 이상): 현행·근래 옷은 연대 표기 없이 팔리는 경우가 대부분
+  if (Number(m[1]) < 5) return q; // 00s·10s·20s
+  if (year && Number(year) >= 1999) return q;
+  const d = `${m[1]}0`;
+  const add = (text: string, tag: string) => (new RegExp(`(?<!\\d)${d}(s|'s|\\s*년대|年代)`, "i").test(text) ? text : `${text} ${tag}`);
+  return { ko: add(q.ko, `${d}s`), en: add(q.en, `${d}s`), ja: add(q.ja, `${d}年代`) }; // 한국 판매글도 "90s" 표기가 많아서 그대로
+}
+
+const normT = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s'’\-_.·]/g, "");
+
+/** 판매글 상품명이 이 옷과 관련 있는지 (12-04): 다른 모델(505 ↔ 501)·다른 브랜드가 섞이는 걸 막는다
+ *  - 모델 번호(숫자가 든 3글자 이상: 501, B11, ML-P01)가 있으면 상품명에 그 번호가 있어야 한다
+ *  - 모델 번호가 없으면 브랜드(한·영·일 중 하나)가 있어야 한다
+ *  - 상품명을 못 읽었으면 판단하지 않고 남긴다 */
+export function keyTokens(line: string): string[] {
+  return line.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}-]/gu, "")).filter((w) => /\d/.test(w) && w.replace(/-/g, "").length >= 3 && !/^(19|20)\d\ds?$|^\d0s$/.test(w)).map(normT);
+}
+export function relevantTitle(title: string | null | undefined, keys: string[], brands: string[]): boolean {
+  if (!title?.trim()) return true;
+  const t = normT(title);
+  if (keys.length) return keys.some((k) => t.includes(k));
+  const bs = brands.map(normT).filter((b) => b.length >= 2);
+  return !bs.length || bs.some((b) => t.includes(b));
+}
+
+/** 검색어 넓히기 (12-04): 첫 검색이 0건이면 모델 코드·색을 빼고 다시 찾는다
+ *  "Homme Plisse Issey Miyake ML-P01 black" → "Homme Plisse Issey Miyake"
+ *  - 글자와 숫자가 섞인 코드(ML-P01, HP33JF214)는 뺀다. 숫자만 있는 모델 번호(501, 517)는 남긴다
+ *  - 색 이름(영어·한글·일본어)은 뺀다 */
+const COLORS = /^(black|white|navy|blue|indigo|gray|grey|charcoal|beige|ivory|cream|brown|khaki|olive|green|red|burgundy|pink|purple|yellow|orange|denim|블랙|화이트|네이비|블루|그레이|회색|베이지|아이보리|브라운|카키|올리브|그린|레드|버건디|핑크|퍼플|옐로우|오렌지|검정|흰색|남색|청|ブラック|ホワイト|ネイビー|ブルー|グレー|ベージュ|ブラウン|カーキ|グリーン|レッド|黒|白|紺)$/i;
+export function broadenQuery(text: string): string {
+  return text.split(/\s+/)
+    .filter((w) => w && !(/\d/.test(w) && /[A-Za-z-]/.test(w)) && !COLORS.test(w))
+    .join(" ").trim();
+}

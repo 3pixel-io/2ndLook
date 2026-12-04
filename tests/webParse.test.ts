@@ -2,6 +2,14 @@ import { describe, it, expect } from "vitest";
 import { parseListings, priceOf } from "../lib/tools/webParse";
 
 describe("webParse: 검색 답변을 코드로 읽기", () => {
+  it("5번째 칸 상품명을 읽는다", () => {
+    expect(parseListings("번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32")[0].title).toBe("리바이스 501 USA 32");
+  });
+  it("일본 판매글: 円 가격과 売り切れ", () => {
+    expect(priceOf("メルカリ | 8,500円 | 판매중")).toBe(76500);
+    const [x] = parseListings("メルカリ | 10,000円 | 売り切れ | - | リーバイス 501");
+    expect(x).toMatchObject({ price: 90000, type: "real", platform: "メルカリ" });
+  });
   it("가격 표기", () => {
     expect(priceOf("85,000원")).toBe(85000);
     expect(priceOf("8.5만원")).toBe(85000);
@@ -15,9 +23,9 @@ describe("webParse: 검색 답변을 코드로 읽기", () => {
     const supports = [{ segment: { text: "eBay | $60 | 판매완료 | 2026-11-02" }, groundingChunkIndices: [3] }];
     const r = parseListings(text, supports);
     expect(r).toEqual([
-      { price: 85000, type: "ask", platform: "번개장터", date: null, source: null },
-      { price: 84000, type: "real", platform: "eBay", date: "2026-11-02", source: 3 },
-      { price: 90000, type: "ask", platform: "후루츠패밀리", date: "2026-10-05", source: null },
+      { price: 85000, type: "ask", platform: "번개장터", date: null, source: null, title: "리바이스 501 USA 32" },
+      { price: 84000, type: "real", platform: "eBay", date: "2026-11-02", source: 3, title: "Levi's 501 USA" },
+      { price: 90000, type: "ask", platform: "후루츠패밀리", date: "2026-10-05", source: null, title: "501" },
     ]);
   });
   it("없음이면 빈 목록", () => expect(parseListings("없음")).toEqual([]));

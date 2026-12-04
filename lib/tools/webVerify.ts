@@ -9,8 +9,9 @@ export interface GroundingChunk { web?: { uri?: string; title?: string; domain?:
 /** 플랫폼 한글 이름 → 사이트 키 */
 const PLATFORM_KEY: [RegExp, string][] = [
   [/번개|bunjang/i, "bunjang"], [/후루츠|fruits/i, "fruitsfamily"], [/당근|daangn|karrot/i, "daangn"], [/크림|kream/i, "kream"],
-  [/ebay|이베이/i, "ebay"], [/무신사|musinsa/i, "musinsa"], [/중고나라|joonggonara/i, "joonggonara"], [/메르카리|mercari/i, "mercari"],
+  [/ebay|이베이/i, "ebay"], [/무신사|musinsa/i, "musinsa"], [/중고나라|joonggonara/i, "joonggonara"], [/메르카리|mercari|メルカリ/i, "mercari"],
   [/grailed|그레일드/i, "grailed"], [/poshmark/i, "poshmark"], [/depop/i, "depop"], [/솔드아웃|soldout/i, "soldout"], [/헬로마켓|hellomarket/i, "hellomarket"], [/vinted/i, "vinted"],
+  [/ラクマ|라쿠마|rakuma|fril/i, "fril"], [/ヤフオク|야후옥션|yahoo/i, "yahoo"], [/2nd\s*street|セカンドストリート|세컨드\s*스트리트/i, "2ndstreet"],
 ];
 const TWO_PART_SUFFIX = /^(co|or|ne|go|ac|com|net|org)$/;
 
@@ -77,7 +78,7 @@ export function median(ps: number[]): number | null {
 }
 
 // ---------- 2단계 방식(12-03): ① 검색 답변 → ② 정리 단계가 각 판매글에 '출처 번호'를 붙인다 ----------
-export interface Extracted { price: number; type?: string; platform?: string; date?: string | null; source?: number | null }
+export interface Extracted { price: number; type?: string; platform?: string; date?: string | null; source?: number | null; title?: string | null } // title: 판매글 상품명 (12-04 다른 모델 거르기용)
 
 const okDate = (d: unknown) =>
   typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && Date.parse(d) <= Date.now() ? d : null;

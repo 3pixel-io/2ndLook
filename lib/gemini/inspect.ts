@@ -21,7 +21,7 @@ const responseSchema = {
       properties: {
         type: { type: Type.STRING, enum: [...ITEM_TYPES] },
         brand: { type: Type.STRING }, line: { type: Type.STRING }, era: { type: Type.STRING }, eraBasis: { type: Type.STRING },
-        madeIn: { type: Type.STRING }, color: { type: Type.STRING }, size: { type: Type.STRING },
+        madeIn: { type: Type.STRING }, madeDate: { type: Type.STRING }, color: { type: Type.STRING }, size: { type: Type.STRING },
         confidence: { type: Type.NUMBER },
       },
       required: ["type", "brand", "line", "color", "confidence"],
@@ -46,6 +46,8 @@ const responseSchema = {
     photoSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
     frontPhoto: { type: Type.INTEGER },
     nameConflict: { type: Type.STRING },
+    highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+    searchQueries: { type: Type.OBJECT, properties: { ko: { type: Type.STRING }, en: { type: Type.STRING }, ja: { type: Type.STRING } }, required: ["ko", "en", "ja"] },
     photoViews: { type: Type.ARRAY, items: { type: Type.STRING, enum: ["전체앞", "전체뒤", "전체옆", "부분", "택"] } },
   },
   required: ["item", "defects", "fadeTag", "unverified", "frontPhoto", "photoViews"],
@@ -95,7 +97,8 @@ export async function inspectPhotos(
         if (thinking && /thinking/i.test(String((e as any)?.message))) { thinking = ""; continue; } // 생각 설정을 모르는 모델: 빼고 다시
         if (String((e as any)?.message).startsWith("TIMEOUT")) break;                // 너무 느림: 다음 모델로
         if (/\b404\b|NOT_FOUND/.test(String((e as any)?.message))) break;          // 이 프로젝트에서 못 쓰는 모델: 다음 모델로
-        if (isRetryable(e)) { await sleep([2000, 5000, 0][attempt]); continue; }   // 붐빔: 기다렸다 재시도
+        if (/\b429\b|RESOURCE_EXHAUSTED/.test(String((e as any)?.message))) break; // 할당량 초과(12-04): 같은 모델로 기다리면 8~10초씩 날려서 바로 다음 모델로
+        if (isRetryable(e)) { await sleep([2000, 5000, 0][attempt]); continue; }   // 붐빔(503): 기다렸다 재시도
         if (e instanceof SyntaxError || (e as any)?.name === "ZodError") continue; // 형식 오류: 같은 모델로 재시도
         throw e;                                                                   // 키 오류 등: 바로 중단
       }

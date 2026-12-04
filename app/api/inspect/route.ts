@@ -33,7 +33,11 @@ export async function POST(req: Request) {
     const category = String(form.get("category") ?? "auto");
     // 상품명(선택): 줄바꿈·따옴표를 빼고 60자까지만
     const name = String(form.get("name") ?? "").replace(/[\r\n"`]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
+    const t0 = Date.now();
     const result = await runInspection(photos, { web, category, name });
+    // 진단용 (12-04): 사진이 줄여져서 왔는지, 미확인 부위가 있었는지(→ 체크리스트), 전체 시간
+    const r: any = result;
+    console.log(`[inspect] 요청 사진 ${files.length}장 · 합계 ${(total / 1048576).toFixed(1)}MB · 가장 큰 사진 ${(Math.max(...files.map((f) => f.size)) / 1048576).toFixed(1)}MB · 칸 ${slots.filter(Boolean).join(",") || "없음"} · 미확인 ${r.unverified?.length ?? 0}개 · 전체 ${Date.now() - t0}ms`);
     if (!result.ok) return Response.json({ error: "옷·신발·가방의 상태 검수만 도와드려요" }, { status: 422 });
     return Response.json(result);
   } catch (e) {
