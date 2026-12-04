@@ -1,7 +1,7 @@
 "use client";
 // 화면 1: 업로드 (카테고리 칩 → 상품명 → 사진 한 번에 여러 장 → 팔 때/살 때 → 검수 시작)
 // 12-04: 부위별 칸을 없애고 찍을 부위는 안내 문구로만 보여준다. 어느 사진이 무엇인지는 AI가 분류한다(photoViews)
-import { HelpCircle, History, ImagePlus, Loader2, Sparkles, Trash2, X } from "lucide-react";
+import { Camera, HelpCircle, History, ImagePlus, Loader2, Sparkles, Trash2, X } from "lucide-react";
 import type { HistoryRecord } from "@/lib/history";
 import { Card, Segmented } from "./ui";
 
@@ -39,8 +39,10 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
   const guide = GUIDE[category];
   return (
     <div className="flex flex-col gap-2xl pb-[120px] lg:pb-3xl lg:grid lg:grid-cols-12 lg:items-start">
-      <div className="flex flex-col gap-2xl lg:col-span-7">
-      <header className="flex flex-col gap-xs pt-lg">
+      {/* 12-04 모바일 배치 (당근·번개장터 글쓰기처럼): 제목 → 사진 → 검수 목적 → 종류 → 상품명 → 촬영 안내 → 기록, 아래 고정 버튼.
+           모바일에서는 두 칸 묶음을 풀고(contents) order로 순서를 바꾼다. 넓은 화면(lg)은 예전 두 칸 그대로 */}
+      <div className="contents lg:flex lg:flex-col lg:gap-2xl lg:col-span-7">
+      <header className="order-1 flex flex-col gap-xs pt-lg">
         <span className="flex items-center justify-between gap-sm">
           <span className="text-label-md font-bold text-primary-ink">2ndLook · 세컨룩 검수</span>
           {onHelp && <button type="button" onClick={onHelp} className="min-h-[32px] px-sm rounded-full bg-white/60 border border-white/80 text-label-sm font-bold text-on-surface-variant inline-flex items-center gap-xs"><HelpCircle className="w-3.5 h-3.5" aria-hidden />사용법</button>}
@@ -49,7 +51,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
         <p className="text-body-sm font-bold text-on-surface-variant">하자·등급·가격·판매글 문구까지</p>
       </header>
 
-      <section className="flex flex-col gap-sm">
+      <section className="order-4 flex flex-col gap-sm">
         <h2 className="text-label-md font-bold text-on-surface-muted">무엇을 검수할까요?</h2>
         <div className="flex gap-xs overflow-x-auto pb-xs -mx-lg px-lg">
           {CATEGORIES.map((c) => (
@@ -61,7 +63,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
         </div>
       </section>
 
-      <section className="flex flex-col gap-sm">
+      <section className="order-5 flex flex-col gap-sm">
         <label htmlFor="product-name" className="text-label-md font-bold text-on-surface-muted">상품명 <span className="text-on-surface-variant">(선택)</span></label>
         <input id="product-name" type="text" value={name} maxLength={60} onChange={(e) => setName(e.target.value)}
           placeholder="예: 리바이스 501 90s USA / 러셀 애슬레틱 하프집업"
@@ -69,7 +71,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
         <p className="text-label-sm font-bold text-on-surface-variant">모델명·LOT·연식을 알면 적어 주세요. 시세를 더 정확하게 찾아요</p>
       </section>
 
-      <section className="flex flex-col gap-sm">
+      <section className="order-6 flex flex-col gap-sm">
         <h2 className="text-label-md font-bold text-on-surface-muted">이렇게 찍어 주세요</h2>
         <div className="flex flex-wrap gap-xs">
           {guide.map((g) => (
@@ -84,7 +86,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       </section>
       {/* 12-04: 내 검수 기록 (이 브라우저에만 저장, 웹 시세 목록은 저장하지 않음) */}
       {history.length > 0 && onOpenHistory && (
-        <section className="flex flex-col gap-sm">
+        <section className="order-7 flex flex-col gap-sm">
           <h2 className="text-label-md font-bold text-on-surface-muted inline-flex items-center gap-xs"><History className="w-4 h-4" aria-hidden />내 검수 기록 {history.length}건</h2>
           <ul className="flex flex-col gap-xs">
             {history.slice(0, 10).map((h) => (
@@ -107,11 +109,30 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       )}
       </div>
 
-      <aside className="flex flex-col gap-2xl lg:col-span-5 lg:sticky lg:top-xl lg:pt-lg">
+      <aside className="contents lg:flex lg:flex-col lg:gap-2xl lg:col-span-5 lg:sticky lg:top-xl lg:pt-lg">
 
-      <section className="flex flex-col gap-sm">
+      <section className="order-2 flex flex-col gap-sm">
+        {/* 모바일: 사진 칸 줄 — 왼쪽 카메라 칸(장수 표시) + 오른쪽으로 넘기는 사진들 (중고거래 앱 글쓰기 방식) */}
+        <div className="lg:hidden flex gap-sm overflow-x-auto -mx-lg px-lg pb-xs">
+          <label className={`w-[84px] h-[84px] shrink-0 rounded-md bg-white border border-[#E5E8EB] flex flex-col items-center justify-center gap-xs text-on-surface-variant ${photos.length >= MAX_PHOTOS ? "opacity-50 pointer-events-none" : "cursor-pointer active:bg-surface-muted"}`}>
+            <input type="file" accept="image/*" multiple className="sr-only" disabled={photos.length >= MAX_PHOTOS}
+              onChange={(e) => { addPhotos(Array.from<File>(e.target.files ?? []).slice(0, MAX_PHOTOS - photos.length)); e.target.value = ""; }} />
+            <Camera className="w-6 h-6" aria-hidden />
+            <span className="text-label-sm font-bold tabular-nums"><span className={photos.length ? "text-on-surface" : ""}>{photos.length}</span>/{MAX_PHOTOS}</span>
+            <span className="sr-only">사진 올리기</span>
+          </label>
+          {photos.map((p, i) => (
+            <div key={p.id} className="relative w-[84px] h-[84px] shrink-0 rounded-md overflow-hidden bg-surface-muted">
+              <img src={p.url} alt={`사진 ${i + 1}`} className="w-full h-full object-cover" />
+              {i === 0 && <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[10px] font-bold text-center py-[1px]">대표</span>}
+              <button type="button" aria-label={`사진 ${i + 1} 빼기`} onClick={() => removePhoto(p.id)} className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          ))}
+        </div>
+        {photos.length === 0 && <p className="lg:hidden text-label-sm font-bold text-on-surface-variant">앞·뒤·택·하자 부위를 여러 장 한 번에 올려 주세요 (권장 6장)</p>}
+
         {/* 큰 업로드 칸 = 파일 선택 칸을 감싼 label: 휴대폰·카카오톡 브라우저에서도 앨범·카메라가 바로 열리고 여러 장을 한 번에 고를 수 있다 */}
-        <label className={`glass min-h-[96px] rounded-md border-2 border-dashed border-primary/40 flex items-center justify-center gap-sm text-primary-ink ${photos.length >= MAX_PHOTOS ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}>
+        <label className={`hidden lg:flex glass min-h-[96px] rounded-md border-2 border-dashed border-primary/40 items-center justify-center gap-sm text-primary-ink ${photos.length >= MAX_PHOTOS ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}>
           <input type="file" accept="image/*" multiple className="sr-only" disabled={photos.length >= MAX_PHOTOS}
             onChange={(e) => { addPhotos(Array.from<File>(e.target.files ?? []).slice(0, MAX_PHOTOS - photos.length)); e.target.value = ""; }} />
           <ImagePlus className="w-6 h-6" aria-hidden />
@@ -134,7 +155,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
           </div>
         )}
         {photos.length > 0 && (
-          <div className="grid grid-cols-4 gap-sm">
+          <div className="hidden lg:grid grid-cols-4 gap-sm">
             {photos.map((p, i) => (
               <div key={p.id} className="relative aspect-square rounded-[8px] overflow-hidden glass">
                 <img src={p.url} alt={`사진 ${i + 1}`} className="w-full h-full object-cover" />
@@ -146,7 +167,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
         )}
       </section>
 
-      <section className="flex flex-col gap-sm">
+      <section className="order-3 flex flex-col gap-sm">
         <h2 className="text-label-md font-bold text-on-surface-muted">검수 목적</h2>
         <Segmented label="검수 목적" value={mode} onChange={setMode} options={[
           { value: "sell", label: "팔 때", on: "bg-chip-active text-white shadow-[0_2px_10px_rgba(43,76,201,0.28)]", off: "text-on-info hover:bg-info-bg/60" },
@@ -160,7 +181,7 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
         </Card>
       </section>
 
-      {error && <p className="text-body-sm font-bold text-on-grade-c">{error}</p>}
+      {error && <p className="order-3 text-body-sm font-bold text-on-grade-c">{error}</p>}
 
       {/* 웹: 오른쪽 칸 안의 버튼 */}
       <button onClick={onStart} disabled={photos.length === 0 || busy}
@@ -169,8 +190,8 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       </button>
       </aside>
 
-      {/* 모바일: 화면 아래 고정 버튼 */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 p-lg bg-gradient-to-t from-primary-soft via-primary-soft/90 to-transparent">
+      {/* 모바일: 화면 아래 고정 버튼 (흰 바 + 위쪽 얇은 선, 아이폰 홈 막대 여백) */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-20 px-lg pt-md pb-[calc(12px+env(safe-area-inset-bottom))] bg-white border-t border-[#E5E8EB]">
         <button onClick={onStart} disabled={photos.length === 0 || busy}
           className="w-full max-w-[430px] mx-auto block min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(25,31,40,0.25)] disabled:opacity-40">
           {busy ? `사진 정리 중 ${preparing!.done}/${preparing!.total}` : photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
