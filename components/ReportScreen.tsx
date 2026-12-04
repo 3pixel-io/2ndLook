@@ -89,6 +89,15 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
   ])];
   // 12-04: 다시 조회 칸은 접어 두고, 시세를 못 찾았을 때만 처음부터 연다
   const [requeryOpen, setRequeryOpen] = useState(false);
+  // 12-04: 느낌표 설명 — 휴대폰은 마우스 올리기가 없고 버튼을 눌러도 포커스가 안 잡히는 경우가 있어(아이폰) 눌러서 열고 닫는다. 바깥을 누르면 닫힘
+  const [tipOpen, setTipOpen] = useState(false);
+  const tipRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!tipOpen) return;
+    const close = (e: PointerEvent) => { if (!tipRef.current?.contains(e.target as Node)) setTipOpen(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [tipOpen]);
   const sizeLabel = String(item.size ?? "").replace(/사이즈$/, "").trim();
   // 웹 시세 분포 계산 (점 위치는 가격 순서대로, 겹치면 위아래로 비켜 놓음)
   const dist = useMemo(() => {
@@ -267,11 +276,12 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                       <span className="text-label-sm font-bold text-on-surface-muted inline-flex items-center gap-xs">
                         가격 신뢰도
                         {tipNotes.length > 0 && (
-                          <span className="relative group inline-flex">
-                            <button type="button" aria-label="계산 참고 보기" className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-muted hover:text-on-warning focus:text-on-warning">
+                          <span ref={tipRef} className="relative group inline-flex">
+                            <button type="button" aria-label="계산 참고 보기" aria-expanded={tipOpen} onClick={() => setTipOpen((v) => !v)}
+                              className={`w-8 h-8 -m-1.5 rounded-full inline-flex items-center justify-center hover:text-on-warning ${tipOpen ? "text-on-warning" : "text-on-surface-muted"}`}>
                               <AlertCircle className="w-4 h-4" aria-hidden />
                             </button>
-                            <span role="tooltip" className="invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition-opacity absolute right-0 top-full mt-xs z-20 w-[300px] max-w-[80vw] p-sm rounded-md bg-warning-bg text-on-warning text-label-sm font-bold shadow-lg flex flex-col gap-xs text-left">
+                            <span role="tooltip" className={`${tipOpen ? "visible opacity-100" : "invisible opacity-0"} group-hover:visible group-hover:opacity-100 transition-opacity absolute right-0 top-full mt-xs z-20 w-[300px] max-w-[80vw] p-sm rounded-md bg-warning-bg text-on-warning text-label-sm font-bold shadow-lg flex flex-col gap-xs text-left`}>
                               {tipNotes.map((n) => <span key={n} className="tabular-nums">· {n}</span>)}
                             </span>
                           </span>
