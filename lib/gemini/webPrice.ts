@@ -152,8 +152,8 @@ ${list}`;
   try { return JSON.parse(res.text ?? "[]") as any[]; } catch { return []; }
 }
 
-const EARLY_MS = Number(process.env.WEB_EARLY_MS ?? 12000); // 이 시간이 지나면 다 끝나지 않아도 계산 시작 (12-04)
-const EARLY_ITEMS = 5;                                       // 단, 판매글이 이만큼은 모였을 때
+// 다 끝나지 않아도 계산을 시작하는 기준 [경과 ms, 최소 판매글 수, 끝난 언어 수] (12-04)
+const EARLY_TIERS: [number, number, number][] = [[16000, 5, 2], [20000, 3, 1], [24000, 1, 1]]; // 12-04: 첫 기준 12→16초 (한국어 검색이 15초대에 끝나는 경우가 많아 국내 판매글을 놓치지 않게)
 
 type WebResult = { items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean; entry: string | null; entryCount?: number; queries?: Queries; ebay?: EbayResult | null };
 
@@ -193,12 +193,18 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
     const tStart = Date.now();
     await new Promise<void>((resolve) => {
       let pending = langs.length;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      let settled = false;
       const check = () => {
+        if (settled) return;
         const done = res.filter((r) => r !== undefined);
         const n = done.reduce((k, r) => k + (r ? r.items.length : 0), 0);
-        if (pending === 0 || (Date.now() - tStart >= EARLY_MS && done.length >= 2 && n >= EARLY_ITEMS)) {
-          if (timer) clearTimeout(timer);
+        const el = Date.now() - tStart;
+        // 단계별로 기준을 낮춘다 (12-04 Cloud Run에서 한·일 검색이 32초까지 걸린 사례): 16초 5건(두 언어 이상) → 20초 3건 → 24초 1건
+        const enough = EARLY_TIERS.some(([ms, items, langsDone]) => el >= ms && n >= items && done.length >= langsDone);
+        if (pending === 0 || enough) {
+          settled = true;
+          timers.forEach(clearTimeout);
           if (pending > 0) console.log(`[web] ${langs.filter((_, i) => res[i] === undefined).join("·")} 기다리지 않고 진행 (${Date.now() - tStart}ms · 판매글 ${n}건 확보)`);
           resolve();
         }
@@ -206,7 +212,7 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
       langs.forEach((l, i) => run(l)
         .then((v) => { res[i] = v; }, (e) => { res[i] = null; console.warn(`[web] ${l} 실패: ${String((e as any)?.message ?? e).slice(0, 100)}`); })
         .finally(() => { pending--; check(); }));
-      timer = setTimeout(check, EARLY_MS);
+      for (const [ms] of EARLY_TIERS) timers.push(setTimeout(check, ms + 5));
     });
     const ok = res.filter((r): r is R => !!r);
     if (!ok.length) return null;
