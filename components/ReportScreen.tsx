@@ -189,7 +189,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
                   {!sell && low && (<>
                     {low.next.length > 0 && <p className="text-label-sm font-bold text-on-surface-variant tabular-nums">· 다음으로 싼 판매글: {low.next.map((x, i) => <a key={i} href={x.url} target="_blank" rel="noreferrer" className="underline mr-sm">{x.platform} {won(x.price)}</a>)}</p>}
                     {low.suspicious && <p className="text-label-sm font-bold text-on-grade-c">· 웹 중앙값의 절반도 안 돼요. 다른 모델이거나 상태가 크게 다를 수 있어요</p>}
-                    <p className="text-label-sm font-bold text-on-surface-variant">· 판매글의 상태는 세컨룩이 검수한 게 아니에요. 사진과 설명을 꼭 확인하세요</p>
+                    <p className="text-label-sm font-bold text-on-surface-variant">· 검색 시점 기준이라 이미 팔렸을 수 있어요. 판매글의 상태는 세컨룩이 검수한 게 아니니 사진과 설명을 꼭 확인하세요</p>
                   </>)}
                   {price.sell && score?.reasons.map((r: string) => <p key={r} className="text-label-sm font-bold text-on-surface-variant">· {r}</p>)}
                   {score?.hint && <p className="text-label-sm font-bold text-on-info">→ {score.hint}</p>}
@@ -345,24 +345,9 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
         <section className="flex flex-col gap-md">
           <h2 className="text-label-md font-bold text-on-surface-muted">참고 · 시세 근거</h2>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-stretch">
-            <article className={`${GLASS} lg:col-span-5 h-full p-lg lg:p-xl flex flex-col gap-md`}>
-              <div className="flex items-center justify-between">
-                <h3 className="text-title-md font-bold">내 실거래 {sources.real.count}건</h3>
-                <span className="px-sm py-xs rounded-[8px] bg-grade-s-bg text-on-grade-s inline-flex items-center gap-xs text-label-sm font-bold"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden />실거래</span>
-              </div>
-              {sources.real.samples.length === 0 && <p className="text-body-sm font-bold text-on-surface-variant">같은 모델 거래가 없어요</p>}
-              {sources.real.samples.map((s: any, i: number) => (
-                <div key={i} className="min-h-[44px] flex items-center justify-between gap-md pt-md border-t border-outline-variant/60">
-                  <div className="flex flex-col gap-xs min-w-0">
-                    <span className="text-body-sm font-bold text-on-surface-variant tabular-nums">{String(s.date).replaceAll("-", ".")}</span>
-                    <span className="text-body-md font-bold truncate">{s.name}</span>
-                  </div>
-                  <span className="text-title-md font-bold tabular-nums shrink-0">{won(s.price)}</span>
-                </div>
-              ))}
-            </article>
+            {/* 12-04: "내 실거래" 칸 삭제 (배포 서버에는 장부가 없어 늘 0건). 장부는 가격 계산(같은 모델 3건 이상일 때)에만 쓰인다 */}
 
-            <article className={`${GLASS} lg:col-span-7 h-full p-lg lg:p-xl flex flex-col gap-md`}>
+            <article className={`${GLASS} lg:col-span-12 h-full p-lg lg:p-xl flex flex-col gap-md`}>
               <div className="flex items-center justify-between">
                 <h3 className="text-title-md font-bold">웹 시세</h3>
                 {webLoading
@@ -431,7 +416,7 @@ export function ReportScreen({ data, photos, mode, setMode, webLoading, onBack, 
         </section>
 
         <footer className="pt-md text-center">
-          <p className="text-body-sm font-bold text-on-surface-variant tabular-nums">분석 {(meta.inspectMs / 1000).toFixed(1)}초</p>
+          <p className="text-body-sm font-bold text-on-surface-variant tabular-nums">{meta.uploadMs != null ? `사진 올리기 ${(meta.uploadMs / 1000).toFixed(1)}초 · ` : ""}분석 {(meta.inspectMs / 1000).toFixed(1)}초{meta.clientMs != null ? ` · 전체 ${(meta.clientMs / 1000).toFixed(1)}초` : ""}</p>
         </footer>
       </main>
 

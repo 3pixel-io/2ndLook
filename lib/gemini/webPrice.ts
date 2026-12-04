@@ -69,24 +69,26 @@ ${type && TYPE_HINT[type] ? `옷 종류: ${TYPE_HINT[type]}\n` : ""}검색어: $
 }
 
 type Lang = "ko" | "en" | "ja";
+const EXCLUDED = /poshmark/i; // 시세에서 빼는 사이트 (12-04)
 // 12-04: 세 언어를 한 요청에 몰면 검색이 47초+ 걸려 시간 초과 → 언어별로 따로, 동시에 보낸다 (가장 느린 하나만큼만 걸림)
 // 12-04: 사이트를 지정해 검색 (블로그·쇼핑몰이 섞여 출처 확인에서 버려지는 걸 줄인다)
 const SITES: Record<Lang, string[]> = {
   ko: ["bunjang.co.kr", "fruitsfamily.com", "daangn.com", "kream.co.kr"],
-  en: ["ebay.com", "grailed.com", "depop.com", "poshmark.com"],
+  en: ["ebay.com", "grailed.com", "depop.com"], // 12-04: Poshmark 제외 (가격이 부정확한 경우가 많음)
   ja: ["jp.mercari.com", "fril.jp", "auctions.yahoo.co.jp", "2ndstreet.jp"],
 };
 const LANG: Record<Lang, { suffix: string; sites: string; example: string }> = {
   ko: { suffix: "중고", sites: "번개장터, 후루츠패밀리, 당근, 크림", example: "번개장터 | 85,000원 | 판매중 | - | 리바이스 501 USA 32" },
-  en: { suffix: "used", sites: "eBay, Grailed, Depop, Poshmark", example: "eBay | $65 | 판매완료 | 2026-11-02 | Levi's 501 USA 32x32" },
+  en: { suffix: "used", sites: "eBay, Grailed, Depop", example: "eBay | $65 | 판매완료 | 2026-11-02 | Levi's 501 USA 32x32" },
   ja: { suffix: "中古", sites: "メルカリ, ラクマ, ヤフオク, 2nd STREET", example: "メルカリ | 8,500円 | 판매중 | - | リーバイス 501 USA" },
 };
 
 /** ① 검색: 한 언어의 판매글을 글로 나열 */
-async function searchStep(query: string, lang: Lang, ms: number, alt?: string) {
+async function searchStep(query: string, lang: Lang, ms: number, alt?: string, plain = false) {
   const L = LANG[lang];
-  const site = (q: string) => `${q} (${SITES[lang].map((d) => `site:${d}`).join(" OR ")})`;
-  // ② alt가 있으면 같은 사이트에서 다른 표기로 한 번 더 (예: 한국 사이트를 영문 모델명 → 한글 표기 순서로)
+  // plain(12-04): 사이트 지정 검색이 출처 0개로 끝났을 때 다시 찾는 용도 — 사이트를 지정하지 않는다
+  const site = (q: string) => (plain ? `${q} ${L.suffix}` : `${q} (${SITES[lang].map((d) => `site:${d}`).join(" OR ")})`);
+  // ② alt가 있으면 같은 사이트에서 다른 표기로 한 번 더 (예: 한국 사이트를 한글 표기 → 영문 모델명 순서로)
   const second = alt && alt !== query ? site(alt) : `${query} ${L.suffix}`;
   const prompt = `구글 검색으로 이 옷의 중고 판매글을 찾아라. 검색은 2번 이내로 한다:
 ① ${site(query)}
@@ -153,7 +155,8 @@ ${list}`;
 }
 
 // 다 끝나지 않아도 계산을 시작하는 기준 [경과 ms, 최소 판매글 수, 끝난 언어 수] (12-04)
-const EARLY_TIERS: [number, number, number][] = [[16000, 5, 2], [20000, 3, 1], [24000, 1, 1]]; // 12-04: 첫 기준 12→16초 (한국어 검색이 15초대에 끝나는 경우가 많아 국내 판매글을 놓치지 않게)
+const KO_WAIT_MS = Number(process.env.WEB_KO_WAIT_MS ?? 28000); // 한국어 검색은 이 시간까지는 기다린다 (12-04)
+const EARLY_TIERS: [number, number, number][] = [[16000, 5, 2], [22000, 3, 1]]; // 12-04: "24초·1건" 기준 삭제 — 1건으로 끝냈다가 1초 뒤 온 한국 판매글 3건을 버린 사례. 3건 미만이면 언어별 시간 제한(35초)까지 기다린다 // 12-04: 첫 기준 12→16초 (한국어 검색이 15초대에 끝나는 경우가 많아 국내 판매글을 놓치지 않게)
 
 type WebResult = { items: WebPrice[]; median: number | null; sources: number; dropped: number; loose: boolean; entry: string | null; entryCount?: number; queries?: Queries; ebay?: EbayResult | null };
 
@@ -167,15 +170,29 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
   /** 한 언어: 검색 → 코드로 읽기(형식 안 지켰으면 AI 정리) → 구글 출처 붙이기 */
   const one = async (query: string, lang: Lang, budget: number, alt?: string) => {
     const t = Date.now();
-    const s = await searchStep(query, lang, Math.max(5000, budget - 3000), alt); // 12-04: 정리는 거의 코드로 즉시 끝나서 검색에 시간을 더 준다 (한국어 검색이 20초에 자주 잘림)
+    let s = await searchStep(query, lang, Math.max(5000, budget - 3000), alt); // 12-04: 정리는 거의 코드로 즉시 끝나서 검색에 시간을 더 준다 (한국어 검색이 20초에 자주 잘림)
+    // 12-04: 사이트 지정 검색이 출처 0개면(구글 검색을 못 가져온 경우) 사이트 지정 없이 한 번 더 — 시간이 12초 이상 남았을 때만
+    const usedMs = Date.now() - t;
+    if (s.chunks.length === 0 && budget - usedMs >= 12000) {
+      console.log(`[web] ${lang} 출처 0개 (${usedMs}ms) → 사이트 지정 없이 다시 검색`);
+      const s2 = await searchStep(query, lang, Math.max(5000, budget - usedMs - 3000), alt, true).catch(() => null);
+      if (s2 && s2.chunks.length > 0) s = s2;
+    }
     const t1 = Date.now();
     let raw = /^\s*없음\s*$/.test(s.text) || !s.text.trim() ? [] : parseListings(s.text, s.supports);
     let how = "코드";
     // AI 정리는 구글 출처가 있을 때만, 최대 6초 (12-04: 출처 0개면 어차피 '출처 미확인'이고, 429가 겹치면 18초까지 걸림)
     if (raw.length < 2 && s.chunks.length > 0 && s.text.trim() && !/^\s*없음\s*$/.test(s.text) && budget - (t1 - t) > 4000) { raw = await extractStep(s.text, s.chunks, Math.min(6000, budget - (t1 - t))).catch(() => raw); how = "AI"; }
+    // 제외 사이트 (12-04: Poshmark — 사이트 지정 밖의 검색에서 섞여 들어와도 뺀다)
+    raw = raw.filter((x) => !EXCLUDED.test(`${x.platform ?? ""} ${x.source != null ? s.chunks[x.source]?.web?.uri ?? "" : ""}`));
     // 상품명으로 다른 모델·다른 브랜드 거르기
     const before = raw.length;
-    raw = raw.filter((x) => relevantTitle(x.title, keys, brands));
+    const strict = raw.filter((x) => relevantTitle(x.title, keys, brands));
+    // 12-04: 모델 번호로 걸렀더니 하나도 안 남으면 브랜드 기준으로 (ML-P01 같은 품번은 판매글 제목에 거의 안 써서 전부 빠졌던 사례)
+    if (!strict.length && raw.length && keys.length) {
+      raw = raw.filter((x) => relevantTitle(x.title, [], brands));
+      if (raw.length) console.log(`[web] ${lang} 모델 번호(${keys.join(",")}) 일치 0건 → 브랜드 기준으로 ${raw.length}건 사용`);
+    } else raw = strict;
     const v = attachSources(raw, s.chunks);
     console.log(`[web] ① ${lang} "${query}"${alt && alt !== query ? ` (+ "${alt}")` : ""} 검색 ${t1 - t}ms · 출처 ${s.chunks.length}개 · 정리(${how}) ${Date.now() - t1}ms · 다른 모델 ${before - raw.length}건 제외 · 가격 ${v.items.length}/${raw.length}건${v.loose ? " (출처 미확인)" : ""}`);
     return { ...v, sources: s.chunks.length, entry: s.entry };
@@ -200,8 +217,10 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
         const done = res.filter((r) => r !== undefined);
         const n = done.reduce((k, r) => k + (r ? r.items.length : 0), 0);
         const el = Date.now() - tStart;
-        // 단계별로 기준을 낮춘다 (12-04 Cloud Run에서 한·일 검색이 32초까지 걸린 사례): 16초 5건(두 언어 이상) → 20초 3건 → 24초 1건
-        const enough = EARLY_TIERS.some(([ms, items, langsDone]) => el >= ms && n >= items && done.length >= langsDone);
+        // 단계별로 기준을 낮춘다 (12-04): 16초 5건(두 언어 이상) → 22초 3건. 그래도 모자라면 끝까지 기다린다 (3건 미만이면 어차피 적정가를 내지 않음)
+        // 12-04: 한국어(국내 판매글)는 28초까지 기다린다 — 22초에 끊었다가 0.5초 뒤 온 한국 판매글을 버린 사례
+        const koWaiting = res[langs.indexOf("ko")] === undefined && el < KO_WAIT_MS;
+        const enough = !koWaiting && EARLY_TIERS.some(([ms, items, langsDone]) => el >= ms && n >= items && done.length >= langsDone);
         if (pending === 0 || enough) {
           settled = true;
           timers.forEach(clearTimeout);
@@ -212,7 +231,7 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
       langs.forEach((l, i) => run(l)
         .then((v) => { res[i] = v; }, (e) => { res[i] = null; console.warn(`[web] ${l} 실패: ${String((e as any)?.message ?? e).slice(0, 100)}`); })
         .finally(() => { pending--; check(); }));
-      for (const [ms] of EARLY_TIERS) timers.push(setTimeout(check, ms + 5));
+      for (const ms of [...EARLY_TIERS.map(([m]) => m), KO_WAIT_MS]) timers.push(setTimeout(check, ms + 5));
     });
     const ok = res.filter((r): r is R => !!r);
     if (!ok.length) return null;
@@ -231,7 +250,10 @@ export async function webPrice(q: { brand: string; line: string; color?: string;
   };
   // ⓪ 번역 → 구글 검색(한·영·일 동시)과 eBay(영문)를 동시에
   // 검수 단계에서 받은 한·영·일 검색어가 있으면 번역 호출을 건너뛴다 (12-04: 번역이 429·시간 초과로 자주 실패, 2~6초 절약)
-  const fromInspect = q.queries && q.queries.ko?.trim() && q.queries.en?.trim() && q.queries.ja?.trim() ? q.queries : null;
+  // 일본어 검색어에 일본 글자(가나·한자)가 없거나 한국어 검색어에 한글이 없으면 검수 검색어를 믿지 않고 번역 (12-04: ja가 영어로 와서 일본 사이트 0건이던 사례)
+  const okLang = (x: Queries) => /[\u3040-\u30ff\u4e00-\u9faf]/.test(x.ja) && /[가-힣]/.test(x.ko);
+  const fromInspect = q.queries && q.queries.ko?.trim() && q.queries.en?.trim() && q.queries.ja?.trim() && okLang(q.queries) ? q.queries : null;
+  if (q.queries && !fromInspect) console.log(`[web] 검수 검색어가 언어에 맞지 않아 번역 (ko="${q.queries.ko}" ja="${q.queries.ja}")`);
   const plain = fromInspect ?? (await translateQuery(base, 8000, q.type));
   // 관련성 판단 기준: 모델 번호(501 등), 없으면 브랜드(한·영·일 검색어의 첫 단어)
   const keys = keyTokens(`${q.line} ${named}`);

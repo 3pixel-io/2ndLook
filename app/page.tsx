@@ -7,9 +7,9 @@ import { ProgressScreen } from "@/components/ProgressScreen";
 import { ReportScreen } from "@/components/ReportScreen";
 
 // 사진 줄이기 (12-03 용량 제한 해소): 한 장을 700KB 이하 JPEG로. 10장이어도 7MB 안쪽이라 서버 제한에 안 걸린다
-//  - 1600px·품질 0.82부터 시작해, 크면 품질과 크기를 단계적으로 낮춘다
+//  - 1280px·품질 0.8부터 시작해, 크면 품질과 크기를 단계적으로 낮춘다 (12-04: 350KB 목표)
 //  - 브라우저가 못 여는 형식(일부 HEIC 등)은 <img>로 한 번 더 시도, 그래도 안 되면 원본 그대로 (서버가 한 장 7MB까지 받음)
-const PHOTO_TARGET = 700 * 1024;
+const PHOTO_TARGET = 350 * 1024; // 12-04: 700KB → 350KB (모바일 사진 올리기가 10초 넘게 걸려서. AI는 큰 사진도 내부에서 줄여서 보므로 1280px이면 충분)
 async function decode(file: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
   try { return await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions); }
   catch {
@@ -30,7 +30,7 @@ async function shrink(file: Blob): Promise<Blob> {
   });
   let out = file;
   try {
-    for (const [max, q] of [[1600, 0.82], [1600, 0.7], [1280, 0.7], [1024, 0.65]] as const) {
+    for (const [max, q] of [[1280, 0.8], [1280, 0.7], [1280, 0.6], [1024, 0.6]] as const) {
       out = await toJpeg(max, q);
       if (out.size <= PHOTO_TARGET) break;
     }
@@ -55,28 +55,36 @@ export default function Home() {
   const [webLoading, setWebLoading] = useState(false);
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null); // 사진 줄이는 중 (n/전체)
+  const [uploadPct, setUploadPct] = useState<number | null>(null); // 사진 올리기 진행률 (12-04: 진행 화면에 실제 단계 표시)
   const latest = useRef<any>(null); // 웹 시세가 늦게 도착했을 때 최신 결과(체크 여부)를 보기 위해
   useEffect(() => { latest.current = data; }, [data]);
 
   async function addPhotos(files: File[], slot?: string) {
     if (!files.length) return;
-    try {
-      // 휴대폰 메모리 (12-04 튕김 해결): 한 장씩 차례로 줄이고, 화면에도 원본이 아니라 줄인 사진을 쓴다
-      // (원본 1,200만~4,800만 화소 여러 장을 동시에 풀거나 화면에 띄우면 아이폰 사파리가 탭을 다시 불러온다)
-      // 줄이기에 실패한 사진은 원본으로 (한 장 실패로 전체가 안 들어가는 일이 없게)
-      const shrunk: Photo[] = [];
-      for (const f of files) {
+    setError("");
+    if (slot) setPhotos((ps) => ps.filter((p) => p.slot !== slot)); // 같은 칸이면 교체
+    setPreparing((p) => ({ done: p?.done ?? 0, total: (p?.total ?? 0) + files.length }));
+    // 12-04 속도: 2장씩 동시에 줄이고, 줄인 사진은 바로바로 화면에 넣는다 (예전: 한 장씩 전부 끝난 뒤에야 한꺼번에 표시 → 10장이면 한참 빈 화면)
+    // 휴대폰 메모리 (12-04 튕김 해결): 동시에 2장까지만 풀고, 화면에는 원본이 아니라 줄인 사진을 쓴다
+    // 줄이기에 실패한 사진은 원본으로 (한 장 실패로 전체가 안 들어가는 일이 없게)
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const f = files[next++];
         const small = await shrink(f).catch(() => f as Blob);
-        shrunk.push({ id: uid(), file: small, url: URL.createObjectURL(small), slot });
+        const p: Photo = { id: uid(), file: small, url: URL.createObjectURL(small), slot };
+        setPhotos((ps) => (ps.length >= MAX_PHOTOS ? (URL.revokeObjectURL(p.url), ps) : [...ps, p]));
+        setPreparing((s) => s && { ...s, done: s.done + 1 });
       }
-      setError("");
-      setPhotos((ps) => {
-        const rest = slot ? ps.filter((p) => p.slot !== slot) : ps; // 같은 칸이면 교체
-        return [...rest, ...shrunk].slice(0, MAX_PHOTOS);
-      });
+    };
+    try {
+      await Promise.all([worker(), worker()]);
     } catch (e: any) {
       console.error("[addPhotos]", e);
       setError(`사진을 넣지 못했어요: ${e?.message ?? e}. 다른 브라우저(크롬·사파리)로 열어 보세요`);
+    } finally {
+      setPreparing(null); // 다 끝났거나 오류면 잠금 해제
     }
   }
   const removePhoto = (id: string) => setPhotos((ps) => {
@@ -132,9 +140,25 @@ export default function Home() {
     list.forEach((p, i) => { fd.append("photos", p.file, `photo_${i + 1}.jpg`); fd.append("slots", p.slot ?? ""); }); // 칸 이름도 같은 순서로
     fd.append("category", category);
     if (productName.trim()) fd.append("name", productName.trim());
-    const res = await fetch("/api/inspect", { method: "POST", body: fd });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error ?? "검수 중 오류가 났어요");
+    // 12-04: fetch 대신 XHR — 사진 올리기 진행률을 받아 진행 화면에 보여 주고, 올리기·분석 시간을 따로 잰다
+    const t0 = performance.now();
+    let tUp = t0;
+    setUploadPct(0);
+    const { status, json } = await new Promise<{ status: number; json: any }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/inspect");
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploadPct(Math.round((e.loaded / e.total) * 100)); };
+      xhr.upload.onload = () => { tUp = performance.now(); setUploadPct(100); };
+      xhr.onload = () => { try { resolve({ status: xhr.status, json: JSON.parse(xhr.responseText) }); } catch { reject(new Error("검수 응답을 읽지 못했어요")); } };
+      xhr.onerror = () => reject(new Error("네트워크 오류로 사진을 올리지 못했어요"));
+      xhr.ontimeout = () => reject(new Error("시간이 너무 오래 걸려요. 다시 시도해 주세요"));
+      xhr.timeout = 120000;
+      xhr.send(fd);
+    });
+    if (status < 200 || status >= 300) throw new Error(json.error ?? "검수 중 오류가 났어요");
+    const total = performance.now() - t0;
+    json.meta = { ...(json.meta ?? {}), uploadMs: Math.round(tUp - t0), clientMs: Math.round(total) };
+    console.log(`[inspect] 올리기 ${Math.round(tUp - t0)}ms · 서버 분석 ${json.meta.inspectMs}ms · 전체 ${Math.round(total)}ms`);
     return json;
   }
 
@@ -183,9 +207,9 @@ export default function Home() {
       <div className={step === "report" ? "hidden" : "max-w-[430px] lg:max-w-[1120px] mx-auto px-lg lg:px-2xl lg:pt-xl"}>
         {step === "upload" && (
           <UploadScreen category={category} setCategory={setCategory} name={productName} setName={setProductName} photos={photos} addPhotos={addPhotos} removePhoto={removePhoto}
-            mode={mode} setMode={setMode} onStart={start} error={error} />
+            mode={mode} setMode={setMode} onStart={start} error={error} preparing={preparing} />
         )}
-        {step === "progress" && <ProgressScreen photos={photos} done={!!data} />}
+        {step === "progress" && <ProgressScreen photos={photos} done={!!data} uploadPct={uploadPct} />}
         {step === "check" && data && (
           <CheckScreen parts={data.original?.unverified ?? data.unverified} range={(data.original?.grade ?? data.grade).range} initial={data.lastAnswers}
             photos={photos} confirming={confirming} adding={adding} error={error}

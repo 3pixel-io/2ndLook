@@ -215,3 +215,15 @@ describe("내 같은 모델 실거래를 기준점으로 (12-04 D안)", () => {
     expect(priceCalc(input).sell!.value).toBe(220000);
   });
 });
+
+describe("판매글이 너무 적으면 적정가를 내지 않는다 (12-04)", () => {
+  it("2건이면 가격 없음 + 안내", () => {
+    const r = priceCalc(webPriceInput([{ price: 30000, type: "ask" }, { price: 40000, type: "ask" }], { verified: true, gradeRange: ["A"], category: null }));
+    expect(r.sell).toBeNull();
+    expect(r.warnings[0]).toContain("2건뿐이라");
+  });
+  it("2건이어도 같은 모델 장부 3건 이상이면 장부로", () => {
+    const r = priceCalc(webPriceInput([{ price: 30000, type: "ask" }, { price: 40000, type: "ask" }], { verified: true, gradeRange: ["A"], category: null, ledger: { count: 4, median: 200000, level: "line" } }));
+    expect(r.sell?.value).toBe(200000);
+  });
+});

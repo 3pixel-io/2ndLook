@@ -120,7 +120,8 @@ export function webPriceInput(
   const soldN = used.filter((x) => x.type === "real").length;
   const askN = used.length - soldN;
   const pool = used.map((x) => (x.type === "real" ? x.price : x.price * WEB_SELL.ASK_DISCOUNT));
-  const basis = pool.length >= WEB_SELL.TRIM_FROM ? [...pool].sort((a, b) => a - b).slice(1, -1) : pool;
+  // 12-04: 판매글이 3건 미만이면 적정가를 내지 않는다 (2건으로 낸 가격이 터무니없게 낮았던 사례). 같은 모델 장부가 있으면 장부로
+  const basis = pool.length < WEB_SELL.MIN_ITEMS ? [] : pool.length >= WEB_SELL.TRIM_FROM ? [...pool].sort((a, b) => a - b).slice(1, -1) : pool;
   const median = q(basis, 0.5);
   // 웹이 0건이면 장부만으로 (웹 시세가 오기 전 첫 화면도 같은 가격)
   if (!basis.length && ledger) {
@@ -150,7 +151,9 @@ export function priceCalc(p: PriceInput): PriceOutput {
   const score = confidenceScore(p);
   const confidence: Confidence = score.score >= 4 ? "high" : score.score === 3 ? "medium" : "low";
   if (p.median == null) {
-    return { sell: null, buy: null, confidence: "low", score: { ...score, score: 1 }, multiplier: 1, warnings: ["시세 근거가 없어 적정가를 내지 않아요"] };
+    const n = p.web?.count ?? 0;
+    const msg = n > 0 && n < WEB_SELL.MIN_ITEMS ? `웹 판매글이 ${n}건뿐이라 적정가를 내지 않았어요 (${WEB_SELL.MIN_ITEMS}건 이상 필요). 상품명을 적고 다시 검수하면 더 찾을 수 있어요` : "시세 근거가 없어 적정가를 내지 않아요";
+    return { sell: null, buy: null, confidence: "low", score: { ...score, score: 1 }, multiplier: 1, warnings: [msg] };
   }
 
   const group = priceGroupOf(p.category);

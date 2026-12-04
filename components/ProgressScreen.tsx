@@ -5,15 +5,17 @@ import { Check, Loader2, Circle } from "lucide-react";
 import { Card } from "./ui";
 import type { Photo } from "./UploadScreen";
 
-const STEPS = ["옷 알아보는 중", "부위별 하자 찾는 중", "가격 계산 중"];
+// 12-04: 시간으로 넘기던 가짜 단계 대신 실제 단계 — ① 사진 올리기(진행률) ② 서버에서 AI 검수 ③ 끝
+const STEPS = ["사진 올리는 중", "옷 알아보고 하자 찾는 중", "검수 리포트 만드는 중"];
 
-export function ProgressScreen({ photos, done }: { photos: Photo[]; done: boolean }) {
-  const [step, setStep] = useState(0);
+export function ProgressScreen({ photos, done, uploadPct = null }: { photos: Photo[]; done: boolean; uploadPct?: number | null }) {
+  const step = done ? 2 : uploadPct != null && uploadPct < 100 ? 0 : 1;
+  const [sec, setSec] = useState(0); // 경과 초
   useEffect(() => {
-    const t1 = setTimeout(() => setStep(1), 2500);  // 2.5초 뒤 하자 찾기
-    return () => clearTimeout(t1);
+    const t0 = Date.now();
+    const id = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 500);
+    return () => clearInterval(id);
   }, []);
-  useEffect(() => { if (done) setStep(2); }, [done]);
 
   return (
     <div className="flex flex-col gap-2xl pt-lg lg:max-w-[640px] lg:mx-auto lg:pt-3xl">
@@ -37,13 +39,13 @@ export function ProgressScreen({ photos, done }: { photos: Photo[]; done: boolea
               <span className={`w-8 h-8 rounded-full flex items-center justify-center ${state === "완료" ? "bg-primary text-white" : state === "진행 중" ? "bg-primary-soft text-primary-ink" : "bg-surface-muted text-on-surface-variant"}`}>
                 {state === "완료" ? <Check className="w-4 h-4" /> : state === "진행 중" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Circle className="w-3 h-3" />}
               </span>
-              <span className="flex-1 text-label-lg font-bold">{s}</span>
+              <span className="flex-1 text-label-lg font-bold">{s}{i === 0 && step === 0 && uploadPct != null ? ` ${uploadPct}%` : ""}</span>
               <span className={`text-label-sm font-bold ${state === "대기" ? "text-on-surface-variant" : "text-primary-ink"}`}>{state}</span>
             </div>
           );
         })}
       </Card>
-      <p className="text-label-sm font-bold text-on-surface-variant text-center">보통 10초 안팎 걸려요</p>
+      <p className="text-label-sm font-bold text-on-surface-variant text-center tabular-nums">{sec}초 지났어요 · 보통 10초 안팎 걸려요 (사진 올리기는 인터넷 속도에 따라 달라요)</p>
     </div>
   );
 }

@@ -18,3 +18,14 @@ describe("lowestAsk: 지금 살 수 있는 최저가", () => {
     expect(lowestAsk([it_(50000, "real", "u"), it_(60000, "ask")])).toBeNull();
   });
 });
+
+describe("후루츠패밀리는 최저가 후보에서 제외 (12-04)", () => {
+  it("팔린 글도 검색에 남아 상태를 알 수 없어서 빼고, 다음 최저가를 고른다", () => {
+    const r = lowestAsk([
+      { price: 50000, type: "ask", platform: "후루츠패밀리", url: "https://fruitsfamily.com/product/1" },
+      { price: 70000, type: "ask", platform: "번개장터", url: "https://m.bunjang.co.kr/products/1" },
+    ]);
+    expect(r?.best.platform).toBe("번개장터");
+    expect(r?.median).toBe(60000); // 중앙값 계산에는 그대로 들어간다
+  });
+});

@@ -54,3 +54,16 @@ describe("attachSources: 2단계 정리 결과에 구글 출처 링크 붙이기
     expect(r.loose).toBe(false);
   });
 });
+
+describe("판매완료 표시 (12-04)", () => {
+  it("구글 출처 제목이나 상품명에 판매완료가 있으면 판매중으로 적혔어도 판매완료로", async () => {
+    const { attachSources } = await import("../lib/tools/webVerify");
+    const chunks = [{ web: { uri: "https://m.bunjang.co.kr/products/1", title: "[판매완료] 슈프림 핀업 치노 | 번개장터" } }, { web: { uri: "https://m.bunjang.co.kr/products/2", title: "슈프림 치노 | 번개장터" } }];
+    const r = attachSources([
+      { price: 200000, type: "ask", platform: "번개장터", source: 0 },
+      { price: 210000, type: "ask", platform: "번개장터", source: 1 },
+      { price: 220000, type: "ask", platform: "번개장터", source: 1, title: "Supreme chino SOLD OUT" },
+    ], chunks);
+    expect(r.items.map((x) => x.type)).toEqual(["real", "ask", "real"]);
+  });
+});

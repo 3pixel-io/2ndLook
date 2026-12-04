@@ -1,7 +1,7 @@
 "use client";
 // 화면 1: 업로드 (카테고리 칩 → 상품명 → 사진 한 번에 여러 장 → 팔 때/살 때 → 검수 시작)
 // 12-04: 부위별 칸을 없애고 찍을 부위는 안내 문구로만 보여준다. 어느 사진이 무엇인지는 AI가 분류한다(photoViews)
-import { ImagePlus, Sparkles, X } from "lucide-react";
+import { ImagePlus, Loader2, Sparkles, X } from "lucide-react";
 import { Card, Segmented } from "./ui";
 
 export type Category = "auto" | "top" | "bottom" | "outer" | "bag" | "shoes";
@@ -24,12 +24,14 @@ export const GUIDE: Record<Category, string[]> = {
   shoes: ["옆", "위", "밑창", "뒤꿈치 안쪽", "택", "하자 부위"],
 };
 
-export function UploadScreen({ category, setCategory, name, setName, photos, addPhotos, removePhoto, mode, setMode, onStart, error }: {
+export function UploadScreen({ category, setCategory, name, setName, photos, addPhotos, removePhoto, mode, setMode, onStart, error, preparing = null }: {
   category: Category; setCategory: (c: Category) => void;
   name: string; setName: (s: string) => void; // 상품명 (선택): 식별·웹 시세 검색어에 쓴다
   photos: Photo[]; addPhotos: (files: File[], slot?: string) => void; removePhoto: (id: string) => void;
   mode: Mode; setMode: (m: Mode) => void; onStart: () => void; error: string;
+  preparing?: { done: number; total: number } | null; // 사진 줄이는 중이면 진행 표시하고 시작 버튼을 잠근다
 }) {
+  const busy = !!preparing;
   const guide = GUIDE[category];
   return (
     <div className="flex flex-col gap-2xl pb-[120px] lg:pb-3xl lg:grid lg:grid-cols-12 lg:items-start">
@@ -88,6 +90,11 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
             <span className="text-label-sm font-bold text-on-surface-variant">여러 장 한 번에 · 권장 6장, 최대 {MAX_PHOTOS}장 · 지금 {photos.length}장</span>
           </span>
         </label>
+        {preparing && (
+          <p className="text-label-sm font-bold text-primary-ink inline-flex items-center gap-xs tabular-nums" aria-live="polite">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />사진 정리 중 {preparing.done}/{preparing.total}
+          </p>
+        )}
         {photos.length > 0 && (
           <div className="grid grid-cols-4 gap-sm">
             {photos.map((p, i) => (
@@ -115,17 +122,17 @@ export function UploadScreen({ category, setCategory, name, setName, photos, add
       {error && <p className="text-body-sm font-bold text-on-grade-c">{error}</p>}
 
       {/* 웹: 오른쪽 칸 안의 버튼 */}
-      <button onClick={onStart} disabled={photos.length === 0}
+      <button onClick={onStart} disabled={photos.length === 0 || busy}
         className="hidden lg:block w-full min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(78,100,77,0.35)] disabled:opacity-40">
-        {photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
+        {busy ? `사진 정리 중 ${preparing!.done}/${preparing!.total}` : photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
       </button>
       </aside>
 
       {/* 모바일: 화면 아래 고정 버튼 */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 p-lg bg-gradient-to-t from-primary-soft via-primary-soft/90 to-transparent">
-        <button onClick={onStart} disabled={photos.length === 0}
+        <button onClick={onStart} disabled={photos.length === 0 || busy}
           className="w-full max-w-[430px] mx-auto block min-h-[56px] rounded-md bg-primary text-on-primary text-label-lg font-bold shadow-[0_8px_24px_rgba(78,100,77,0.35)] disabled:opacity-40">
-          {photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
+          {busy ? `사진 정리 중 ${preparing!.done}/${preparing!.total}` : photos.length === 0 ? "사진을 1장 이상 올려 주세요" : `검수 시작하기 · ${photos.length}장`}
         </button>
       </div>
     </div>

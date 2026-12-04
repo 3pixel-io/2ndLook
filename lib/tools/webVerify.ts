@@ -83,15 +83,19 @@ export interface Extracted { price: number; type?: string; platform?: string; da
 const okDate = (d: unknown) =>
   typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && Date.parse(d) <= Date.now() ? d : null;
 
+const SOLD_MARK = /판매\s*완료|거래\s*완료|예약\s*중|\bsold\b|sold\s*out|売り?切れ|売却済|SOLD/i;
+
 /** 정리 결과에 구글 출처 링크를 붙인다. 출처 번호가 맞는 것만 '확인됨', 하나도 없으면 알려진 플랫폼만 '출처 미확인'으로 남긴다 */
 export function attachSources(list: Extracted[], chunks: GroundingChunk[]) {
   const valid = list.filter((x) => Number.isFinite(x.price) && x.price > 1000 && x.price < 10_000_000);
   const toItem = (x: Extracted, url?: string): WebItem => ({
-    price: Math.round(x.price), type: x.type === "real" ? "real" : "ask",
+    price: Math.round(x.price), type: x.type === "real" || SOLD_MARK.test(x.title ?? "") ? "real" : "ask",
     platform: (x.platform ?? "").trim() || "웹", url, date: okDate(x.date),
   });
   const hasSrc = (x: Extracted) => x.source != null && x.source >= 0 && x.source < chunks.length;
-  const sourced = valid.filter(hasSrc).map((x) => toItem(x, chunks[x.source!].web?.uri)); // 링크는 모델이 쓴 주소가 아니라 구글이 준 출처 링크
+  // 12-04: 구글 출처 페이지 제목에 판매완료 표시가 있으면 AI가 '판매중'이라고 적었어도 판매완료로 (팔린 글이 '살 때 최저가' 링크로 걸리던 문제)
+  const soldTitle = (i: number) => SOLD_MARK.test(chunks[i]?.web?.title ?? "");
+  const sourced = valid.filter(hasSrc).map((x) => toItem(soldTitle(x.source!) ? { ...x, type: "real" } : x, chunks[x.source!].web?.uri)); // 링크는 모델이 쓴 주소가 아니라 구글이 준 출처 링크
   // 출처 번호는 못 붙였어도 그 플랫폼이 검색 출처 사이트에 있으면 가격 계산에는 넣는다 (링크는 걸지 않음: 다른 글로 이동하는 링크 방지)
   const sites = groundedSites(chunks);
   const siteOnly = valid.filter((x) => !hasSrc(x)).filter((x) => { const k = platformKey(x.platform) ?? itemKey({ platform: x.platform }); return k != null && sites.has(k); }).map((x) => toItem(x));
